@@ -8,13 +8,13 @@ import net.minecraft.network.chat.ComponentSerialization;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 
 public record CraftingPreviewPayload(int containerId, int selection, Component summary, List<Material> materials)
         implements CustomPacketPayload {
     public static final Type<CraftingPreviewPayload> TYPE = new Type<>(
-            ResourceLocation.fromNamespaceAndPath(CreateEmc.ID, "crafting_preview"));
+            Identifier.fromNamespaceAndPath(CreateEmc.ID, "crafting_preview"));
     public static final StreamCodec<RegistryFriendlyByteBuf, CraftingPreviewPayload> CODEC = StreamCodec.composite(
             ByteBufCodecs.VAR_INT, CraftingPreviewPayload::containerId,
             ByteBufCodecs.VAR_INT, CraftingPreviewPayload::selection,

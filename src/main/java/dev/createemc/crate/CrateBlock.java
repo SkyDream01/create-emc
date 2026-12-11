@@ -1,18 +1,16 @@
 package dev.createemc.crate;
 
-import com.mojang.serialization.MapCodec;
 import dev.createemc.CreateEmc;
 import java.util.List;
 import net.minecraft.core.BlockPos;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BaseEntityBlock;
 import net.minecraft.world.level.block.RenderShape;
@@ -20,6 +18,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityTicker;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.phys.BlockHitResult;
@@ -27,7 +26,6 @@ import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 public final class CrateBlock extends BaseEntityBlock {
-    private static final MapCodec<CrateBlock> CODEC = simpleCodec(CrateBlock::new);
     // Match the model so recessed panels do not hide the exposed faces of adjacent blocks.
     private static final VoxelShape OCCLUSION_SHAPE = Shapes.or(
             box(0, 0, 0, 16, 3, 16),
@@ -44,49 +42,39 @@ public final class CrateBlock extends BaseEntityBlock {
 
     public CrateBlock(Properties properties) { super(properties); }
 
-    @Override protected MapCodec<? extends BaseEntityBlock> codec() { return CODEC; }
     @Override protected RenderShape getRenderShape(BlockState state) { return RenderShape.MODEL; }
 
-    @Override protected VoxelShape getOcclusionShape(BlockState state, BlockGetter level, BlockPos position) {
+    @Override protected VoxelShape getOcclusionShape(BlockState state) {
         return OCCLUSION_SHAPE;
     }
 
-    @Override protected int getLightBlock(BlockState state, BlockGetter level, BlockPos position) {
-        return level.getMaxLightLevel();
-    }
+    @Override protected int getLightDampening(BlockState state) { return 15; }
 
     @Override public BlockEntity newBlockEntity(BlockPos position, BlockState state) {
         return new CrateEntity(position, state);
     }
 
     @Override public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {
-        return level.isClientSide ? null : createTickerHelper(type, CreateEmc.CRATE_ENTITY.get(), CrateEntity::tick);
+        return level.isClientSide() ? null : createTickerHelper(type, CreateEmc.CRATE_ENTITY.get(), CrateEntity::tick);
     }
 
     @Override public void setPlacedBy(Level level, BlockPos pos, BlockState state, LivingEntity placer, ItemStack stack) {
-        if (!level.isClientSide && placer instanceof Player player && level.getBlockEntity(pos) instanceof CrateEntity crate) {
+        if (!level.isClientSide() && placer instanceof Player player && level.getBlockEntity(pos) instanceof CrateEntity crate) {
             crate.claim(player);
         }
     }
 
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
-        if (!level.isClientSide && level.getBlockEntity(pos) instanceof CrateEntity crate && player instanceof ServerPlayer serverPlayer) {
+        if (!level.isClientSide() && level.getBlockEntity(pos) instanceof CrateEntity crate && player instanceof ServerPlayer serverPlayer) {
             if (crate.canUse(player)) {
                 crate.claim(player);
                 serverPlayer.openMenu(crate);
             } else {
-                player.displayClientMessage(Component.translatable("create_emc.crate.owner_only"), true);
+                player.sendOverlayMessage(Component.translatable("create_emc.crate.owner_only"));
             }
         }
-        return InteractionResult.sidedSuccess(level.isClientSide);
-    }
-
-    @Override protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState next, boolean moving) {
-        if (!level.isClientSide && !state.is(next.getBlock()) && level.getBlockEntity(pos) instanceof CrateEntity crate) {
-            crate.dropContents(level);
-        }
-        super.onRemove(state, level, pos, next, moving);
+        return InteractionResult.SUCCESS;
     }
 
     @Override protected List<ItemStack> getDrops(BlockState state, LootParams.Builder loot) {
@@ -94,7 +82,7 @@ public final class CrateBlock extends BaseEntityBlock {
         if (loot.getOptionalParameter(LootContextParams.BLOCK_ENTITY) instanceof CrateEntity crate && crate.getStoredEmc() > 0) {
             for (ItemStack stack : drops) {
                 if (!stack.is(CreateEmc.CRATE_ITEM.get())) continue;
-                CompoundTag data = new CompoundTag();
+                var data = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, loot.getLevel().registryAccess());
                 data.putLong("Buffer", crate.getStoredEmc());
                 BlockItem.setBlockEntityData(stack, CreateEmc.CRATE_ENTITY.get(), data);
             }

@@ -1,18 +1,20 @@
 # Create: EMC
 
-Create: EMC 是面向 Minecraft Java 版 1.21.1 的机械动力（Create）与等价交换（ProjectE）联动模组。能量板条箱可以存放实体物品、消耗 EMC 按需兑换物品，并为蓝图大炮供料。装入自动制造组件后，板条箱还能按配方逐级合成缺少的物品。
+Create: EMC 是面向 Minecraft Java 版 26.3 的机械动力（Create: Adapted Unofficial Port）与等价交换（Equivox）联动模组。能量板条箱可以存放实体物品、消耗 EMC 按需兑换物品，并为蓝图大炮供料。装入自动制造组件后，板条箱还能按配方逐级合成缺少的物品。
 
 ## 安装
 
-将 `create-emc-1.0.0.jar` 放入游戏的 `mods/` 目录。多人游戏需要在客户端和服务端安装相同版本的模组及前置。可按下方的构建说明从源码生成 JAR。
+将 `create-emc-1.0.0+mc26.3.jar` 和下列两个前置模组放入游戏的 `mods/` 目录。多人游戏需要在客户端和服务端安装相同版本的模组及前置。可按下方的构建说明从源码生成 JAR。
 
 | 依赖 | 版本 |
 | --- | --- |
-| Minecraft Java 版 | `1.21.1` |
-| Java | `21` |
-| NeoForge | `21.1.230` 或更高的 `21.1.x` 版本，构建和测试使用 `21.1.268` |
-| 机械动力 | [Create `6.0.10`（NeoForge）](https://www.curseforge.com/minecraft/mc-mods/create/files/7963363) |
-| 等价交换 | [ProjectE `1.1.0`（NeoForge）](https://www.curseforge.com/minecraft/mc-mods/projecte/files/6611984) |
+| Minecraft Java 版 | `26.3` |
+| Java | `25` |
+| NeoForge | `26.3.0.118` 或更高的 `26.3.x` 版本，构建和测试使用 `26.3.0.118` |
+| 机械动力 | [Create: Adapted Unofficial Port `99.99-fix4`（26.3）](https://www.curseforge.com/minecraft/mc-mods/create-adapted-unofficial-port/files/10190479) |
+| 等价交换 | [Equivox `1.4.2`（26.3）](https://www.curseforge.com/minecraft/mc-mods/equivox/files/9409456) |
+
+每个客户端还需要将[官方 Create `6.0.10`（1.21.1）](https://www.curseforge.com/minecraft/mc-mods/create/files/7963363)的 JAR 放入实例的 `config/create-adapted/external-assets/` 目录，供机械动力移植版读取素材。客户端和服务端的 `mods/` 目录都只安装表中的 26.3 移植版。
 
 ## 能量板条箱
 
@@ -20,11 +22,11 @@ Create: EMC 是面向 Minecraft Java 版 1.21.1 的机械动力（Create）与�
 
 1. 把已充能的**卡莱恩能量之星**放进「能量之星」槽，或让板条箱与**能量收集器**、**反物质继电器**或**能量凝聚器**共用一个方块面。收集器和继电器给箱内缓冲供能。板条箱优先消耗缓冲中的 EMC，然后使用能量之星，最后按需消耗相邻凝聚器中的 EMC。
 2. 点击「独立制造」，按名称或物品 ID 搜索并选定目标。也可以拿着样品左击「目标」槽设定，右击清空。
-3. 如果箱主已经在 ProjectE 中学习了目标，且目标具有 EMC 值，点击「兑换 1 个」或「兑换一组」即可将物品放入箱内。漏斗也可以按需提取目标物品。板条箱按实际兑换数量扣除 EMC。
+3. 如果箱主已经在 Equivox 中学习了目标，且目标具有 EMC 值，点击「兑换 1 个」或「兑换一组」即可将物品放入箱内。漏斗也可以按需提取目标物品。板条箱按实际兑换数量扣除 EMC。
 
 ## 自动制造组件
 
-把组件装入「制造组件」槽。板条箱支持有固定产物的工作台配方和机械合成器配方，会逐级拆解材料需求，取用箱内库存，并用 EMC 兑换箱主已学习的材料。材料齐备后，板条箱按配方顺序合成。有 EMC 值的中间产物和成品会加入箱主的 ProjectE 知识，离线期间学到的物品会在箱主下次登录时同步。
+把组件装入「制造组件」槽。板条箱支持有固定产物的工作台配方和机械合成器配方，会逐级拆解材料需求，取用箱内库存，并用 EMC 兑换箱主已学习的材料。材料齐备后，板条箱按配方顺序合成。有 EMC 值的中间产物和成品会加入箱主的 Equivox 知识，离线期间学到的物品会在箱主下次登录时同步。
 
 - **独立制造**。在「独立制造」中选定目标并查看每批的预计 EMC 消耗和缺料数量。返回板条箱后点击「开始制造」，成品、剩余的中间产物和配方返还物会放回板条箱。此模式可独立运行。
 - **蓝图大炮供料**。让板条箱和蓝图大炮共用一个面，照常向大炮放入蓝图和火药。大炮先取用相邻库存，再向能量板条箱请求兑换。装有组件时，板条箱还可为大炮自动合成缺少的物品。一次发射所需的兑换和制造由同一个板条箱结算。
@@ -38,7 +40,7 @@ Create: EMC 是面向 Minecraft Java 版 1.21.1 的机械动力（Create）与�
 | 未安装自动制造组件 | 直接兑换预计所需的 EMC，以及仍需手动提供的无 EMC 物品和尚未学习的 EMC 物品。 |
 | 已安装自动制造组件 | 兑换物品和合成材料预计所需的 EMC，以及扣除库存后仍需补充的无 EMC 底层原料。无法继续合成且尚未学习的 EMC 物品也会列出。 |
 
-需要手动提供的指定物品变体会单独列出。清单按打印时的库存和 ProjectE 知识估算，实际消耗以发射时为准。
+需要手动提供的指定物品变体会单独列出。清单按打印时的库存和 Equivox 知识估算，实际消耗以发射时为准。
 
 ## 合成配方
 
@@ -53,14 +55,14 @@ Create: EMC 是面向 Minecraft Java 版 1.21.1 的机械动力（Create）与�
 
 ## 从源码构建
 
-使用 JDK 21，在仓库根目录执行对应平台的命令。
+使用 JDK 25，在仓库根目录执行对应平台的命令。通过 `runClient` 测试时，将官方 Create 素材 JAR 放入 `run/26.3/client/config/create-adapted/external-assets/`。
 
 | 平台 | 构建 | 运行 GameTest |
 | --- | --- | --- |
 | Windows | `./gradlew.bat build` | `./gradlew.bat runGameTestServer` |
 | Linux / macOS | `./gradlew build` | `./gradlew runGameTestServer` |
 
-构建产物为 `build/libs/create-emc-1.0.0.jar`。GameTest 覆盖按量扣费、递归制造与学习、机械合成、EMC 供能，以及蓝图大炮的清单和实际发射。
+构建产物为 `build/libs/create-emc-1.0.0+mc26.3.jar`。GameTest 覆盖旧版槽位读档、按量扣费、事务取消后的 EMC 恢复、递归制造与学习、机械合成、EMC 供能，以及蓝图大炮的清单和实际发射。
 
 ## 许可证
 

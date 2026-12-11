@@ -3,6 +3,6 @@
     { "type": "neoforge:not", "value": { "type": "neoforge:mod_loaded", "modid": "create_connected" } }
   ],
   "type": "minecraft:crafting_shapeless",
-  "ingredients": [{ "item": "create:redstone_link" }],
+  "ingredients": ["create:redstone_link"],
   "result": { "id": "minecraft:structure_void" }
 }

@@ -1,13 +1,13 @@
 package dev.createemc;
 
 import com.simibubi.create.AllCreativeModeTabs;
+import com.yaskulsky.equivox.api.capabilities.PECapabilities;
+import dev.createemc.crate.CraftingPreviewPayload;
 import dev.createemc.crate.CrateBlock;
 import dev.createemc.crate.CrateEntity;
 import dev.createemc.crate.CrateMenu;
-import dev.createemc.crate.CraftingPreviewPayload;
 import dev.createemc.crate.SetTargetPayload;
 import dev.createemc.emc.Knowledge;
-import moze_intel.projecte.api.capabilities.PECapabilities;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -36,19 +36,19 @@ public final class CreateEmc {
     private static final DeferredRegister<MenuType<?>> MENUS = DeferredRegister.create(Registries.MENU, ID);
     private static final DeferredRegister<CreativeModeTab> TABS = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, ID);
 
-    public static final net.neoforged.neoforge.registries.DeferredBlock<CrateBlock> CRATE = BLOCKS.register("energy_crate",
-            () -> new CrateBlock(BlockBehaviour.Properties.ofFullCopy(Blocks.BARREL)));
+    public static final net.neoforged.neoforge.registries.DeferredBlock<CrateBlock> CRATE = BLOCKS.registerBlock("energy_crate",
+            CrateBlock::new, () -> BlockBehaviour.Properties.ofFullCopy(Blocks.BARREL));
     public static final net.neoforged.neoforge.registries.DeferredItem<?> CRATE_ITEM = ITEMS.registerSimpleBlockItem(CRATE);
     public static final net.neoforged.neoforge.registries.DeferredItem<Item> MODULE = ITEMS.registerSimpleItem("autocrafting_module");
     public static final java.util.function.Supplier<BlockEntityType<CrateEntity>> CRATE_ENTITY = ENTITIES.register("energy_crate",
-            () -> BlockEntityType.Builder.of(CrateEntity::new, CRATE.get()).build(null));
+            () -> new BlockEntityType<>(CrateEntity::new, CRATE.get()));
     public static final java.util.function.Supplier<MenuType<CrateMenu>> CRATE_MENU = MENUS.register("energy_crate",
             () -> IMenuTypeExtension.create((id, inventory, buffer) -> new CrateMenu(id, inventory)));
     public static final DeferredHolder<CreativeModeTab, CreativeModeTab> CREATIVE_TAB = TABS.register("main",
             () -> CreativeModeTab.builder()
                     .title(Component.translatable("itemGroup.create_emc"))
                     .icon(() -> CRATE_ITEM.get().getDefaultInstance())
-                    .withTabsBefore(AllCreativeModeTabs.BASE_CREATIVE_TAB.getKey())
+                    .withTabsBefore(AllCreativeModeTabs.BASE_CREATIVE_TAB.unwrapKey().orElseThrow())
                     .displayItems((parameters, output) -> {
                         output.accept(CRATE_ITEM.get());
                         output.accept(MODULE.get());
@@ -67,7 +67,7 @@ public final class CreateEmc {
     }
 
     private void capabilities(RegisterCapabilitiesEvent event) {
-        event.registerBlockEntity(Capabilities.ItemHandler.BLOCK, CRATE_ENTITY.get(), CrateEntity::automation);
+        event.registerBlockEntity(Capabilities.Item.BLOCK, CRATE_ENTITY.get(), CrateEntity::automation);
         event.registerBlockEntity(PECapabilities.EMC_STORAGE_CAPABILITY, CRATE_ENTITY.get(), (crate, side) -> crate);
     }
 

@@ -1,9 +1,9 @@
 package dev.createemc.crate;
 
+import com.yaskulsky.equivox.api.ItemInfo;
 import dev.createemc.CreateEmc;
 import dev.createemc.emc.Knowledge;
 import java.util.List;
-import moze_intel.projecte.api.ItemInfo;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -11,14 +11,13 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
-import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.DataSlot;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.neoforged.neoforge.items.ItemStackHandler;
-import net.neoforged.neoforge.items.SlotItemHandler;
 import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.transfer.item.ResourceHandlerSlot;
 
 public final class CrateMenu extends AbstractContainerMenu {
     public static final int BUY_ONE = 0;
@@ -45,17 +44,13 @@ public final class CrateMenu extends AbstractContainerMenu {
     public CrateMenu(int id, Inventory inventory, CrateEntity crate) {
         super(CreateEmc.CRATE_MENU.get(), id);
         this.crate = crate;
-        ItemStackHandler slots = crate == null ? new ItemStackHandler(CrateEntity.SLOTS) : crate.slots();
+        var slots = crate == null ? new CrateEntity.CrateInventory() : crate.slots();
         for (int i = 0; i < CrateEntity.STORAGE; i++) {
-            addSlot(new SlotItemHandler(slots, i, GRID_X + i % COLUMNS * SLOT_PITCH, STORAGE_Y + i / COLUMNS * SLOT_PITCH));
+            addSlot(new ResourceHandlerSlot(slots, slots::set, i, GRID_X + i % COLUMNS * SLOT_PITCH, STORAGE_Y + i / COLUMNS * SLOT_PITCH));
         }
-        addSlot(new SlotItemHandler(slots, CrateEntity.STAR, 14, 14) {
-            @Override public int getMaxStackSize() { return 1; }
-        });
-        addSlot(new SlotItemHandler(slots, CrateEntity.MODULE, 174, 14) {
-            @Override public int getMaxStackSize() { return 1; }
-        });
-        addSlot(new SlotItemHandler(slots, CrateEntity.TARGET, 201, 14) {
+        addSlot(new ResourceHandlerSlot(slots, slots::set, CrateEntity.STAR, 14, 14));
+        addSlot(new ResourceHandlerSlot(slots, slots::set, CrateEntity.MODULE, 174, 14));
+        addSlot(new ResourceHandlerSlot(slots, slots::set, CrateEntity.TARGET, 201, 14) {
             @Override public boolean mayPlace(ItemStack stack) { return false; }
             @Override public boolean mayPickup(Player player) { return false; }
         });
@@ -108,7 +103,7 @@ public final class CrateMenu extends AbstractContainerMenu {
 
     public void selectTarget(ServerPlayer player, SetTargetPayload request) {
         if (crate == null || !stillValid(player)) return;
-        var item = BuiltInRegistries.ITEM.get(request.itemId());
+        var item = BuiltInRegistries.ITEM.getValue(request.itemId());
         var materials = List.<CraftingPreviewPayload.Material>of();
         Component summary;
         if (item == Items.AIR || !item.isEnabled(player.level().enabledFeatures())) {
@@ -146,7 +141,7 @@ public final class CrateMenu extends AbstractContainerMenu {
         switch (id) {
             case BUY_ONE, BUY_STACK -> {
                 if (!crate.exchangeToStorage(id == BUY_STACK)) {
-                    player.displayClientMessage(Component.translatable("create_emc.crate.exchange_failed"), true);
+                    player.sendOverlayMessage(Component.translatable("create_emc.crate.exchange_failed"));
                 }
             }
             case TOGGLE_CRAFT -> crate.toggleRunning();
@@ -155,9 +150,9 @@ public final class CrateMenu extends AbstractContainerMenu {
         return true;
     }
 
-    @Override public void clicked(int slot, int button, ClickType type, Player player) {
+    @Override public void clicked(int slot, int button, ContainerInput type, Player player) {
         if (slot == CrateEntity.TARGET) {
-            if (crate != null && stillValid(player) && type == ClickType.PICKUP) {
+            if (crate != null && stillValid(player) && type == ContainerInput.PICKUP) {
                 if (button == 1) crate.setTarget(ItemStack.EMPTY);
                 else if (!getCarried().isEmpty()) crate.setTarget(getCarried());
             }

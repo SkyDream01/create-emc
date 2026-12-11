@@ -3,21 +3,22 @@ package dev.createemc.cannon;
 import com.simibubi.create.content.schematics.cannon.SchematicannonBlockEntity;
 import com.simibubi.create.content.schematics.requirement.ItemRequirement.ItemUseType;
 import com.simibubi.create.content.schematics.requirement.ItemRequirement.StackRequirement;
+import com.simibubi.create.foundation.item.IItemHandler;
+import com.simibubi.create.foundation.item.ItemHandlerHelper;
+import com.yaskulsky.equivox.api.ItemInfo;
 import dev.createemc.crafting.CraftingPlanner.State;
 import dev.createemc.crate.CrateEntity;
+import dev.createemc.mixin.InventoryAdapterAccess;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import moze_intel.projecte.api.ItemInfo;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.Containers;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
-import net.neoforged.neoforge.items.IItemHandler;
-import net.neoforged.neoforge.items.ItemHandlerHelper;
 
 public final class CannonSupply {
     private CannonSupply() {}
@@ -29,7 +30,7 @@ public final class CannonSupply {
     public static List<CrateEntity> connected(SchematicannonBlockEntity cannon) {
         List<CrateEntity> crates = new ArrayList<>();
         Level level = cannon.getLevel();
-        if (level == null || level.isClientSide) return crates;
+        if (level == null || level.isClientSide()) return crates;
         for (Direction direction : Direction.values()) {
             BlockPos position = cannon.getBlockPos().relative(direction);
             if (level.isLoaded(position) && level.getBlockEntity(position) instanceof CrateEntity crate && !crate.isRemoved()) {
@@ -125,7 +126,8 @@ public final class CannonSupply {
     private static List<ExternalSlot> externalStock(SchematicannonBlockEntity cannon, List<CrateEntity> crates) {
         List<ExternalSlot> slots = new ArrayList<>();
         for (IItemHandler handler : cannon.attachedInventories) {
-            if (handler == null || crates.stream().anyMatch(crate -> crate.ownsHandler(handler))) continue;
+            if (handler == null || handler instanceof InventoryAdapterAccess adapter
+                    && crates.stream().anyMatch(crate -> crate.ownsHandler(adapter.createEmc$getHandler()))) continue;
             for (int slot = 0; slot < handler.getSlots(); slot++) {
                 ItemStack stack = handler.getStackInSlot(slot);
                 if (stack.isEmpty()) continue;

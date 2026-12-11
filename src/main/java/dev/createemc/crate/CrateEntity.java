@@ -1,28 +1,26 @@
 package dev.createemc.crate;
 
 import com.simibubi.create.content.schematics.cannon.SchematicannonBlockEntity;
+import com.yaskulsky.equivox.api.ItemInfo;
+import com.yaskulsky.equivox.api.capabilities.PECapabilities;
+import com.yaskulsky.equivox.api.capabilities.block_entity.IEmcStorage;
+import com.yaskulsky.equivox.gameObjs.block_entities.CondenserBlockEntity;
 import dev.createemc.CreateEmc;
-import dev.createemc.crafting.CraftingPlanner;
 import dev.createemc.crafting.CraftingPlanner.State;
+import dev.createemc.crafting.CraftingPlanner;
+import dev.createemc.emc.EmcStorageAccess;
 import dev.createemc.emc.Knowledge;
-import dev.createemc.mixin.EmcStorageAccess;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Predicate;
-import moze_intel.projecte.api.ItemInfo;
-import moze_intel.projecte.api.capabilities.PECapabilities;
-import moze_intel.projecte.api.capabilities.block_entity.IEmcStorage;
-import moze_intel.projecte.gameObjs.block_entities.CondenserBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.HolderLookup;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.Tag;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Containers;
@@ -34,8 +32,14 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import net.neoforged.neoforge.items.IItemHandler;
-import net.neoforged.neoforge.items.ItemStackHandler;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.level.storage.ValueOutput;
+import net.neoforged.neoforge.transfer.ResourceHandler;
+import net.neoforged.neoforge.transfer.item.ItemResource;
+import net.neoforged.neoforge.transfer.item.ItemStacksResourceHandler;
+import net.neoforged.neoforge.transfer.transaction.SnapshotJournal;
+import net.neoforged.neoforge.transfer.transaction.Transaction;
+import net.neoforged.neoforge.transfer.transaction.TransactionContext;
 
 public final class CrateEntity extends BlockEntity implements MenuProvider, IEmcStorage {
     public static final int STORAGE = 54;
@@ -49,19 +53,31 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
     private long buffer;
     private boolean running;
     private int status;
-    private final ItemStackHandler slots = new ItemStackHandler(SLOTS) {
-        @Override public int getSlotLimit(int slot) { return slot >= STORAGE ? 1 : 64; }
+    static class CrateInventory extends ItemStacksResourceHandler {
+        CrateInventory() { super(SLOTS); }
 
-        @Override public boolean isItemValid(int slot, ItemStack stack) {
+        void restore(int slot, ItemStack stack) { stacks.set(slot, stack); }
+
+        ItemStack stack(int slot) { return stacks.get(slot); }
+
+        void setStack(int slot, ItemStack stack) { set(slot, ItemResource.of(stack), stack.getCount()); }
+
+        @Override protected int getCapacity(int slot, ItemResource resource) {
+            return slot >= STORAGE ? 1 : Math.min(64, super.getCapacity(slot, resource));
+        }
+
+        @Override public boolean isValid(int slot, ItemResource resource) {
             return switch (slot) {
-                case STAR -> stack.getCapability(PECapabilities.EMC_HOLDER_ITEM_CAPABILITY) != null;
-                case MODULE -> stack.is(CreateEmc.MODULE.get());
+                case STAR -> resource.toStack(1).getCapability(PECapabilities.EMC_HOLDER_ITEM_CAPABILITY) != null;
+                case MODULE -> resource.is(CreateEmc.MODULE.get());
                 case TARGET -> false;
                 default -> true;
             };
         }
+    }
 
-        @Override protected void onContentsChanged(int slot) {
+    private final CrateInventory slots = new CrateInventory() {
+        @Override protected void onContentsChanged(int slot, ItemStack previous) {
             if (slot == TARGET || (slot == MODULE && !hasModule())) running = false;
             status = 0;
             setChanged();
@@ -69,26 +85,37 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
     };
     private final AutomationInventory automation = new AutomationInventory(true);
     private final AutomationInventory physical = new AutomationInventory(false);
+    private record EmcSnapshot(long buffer, ItemStack star) {}
+    private final SnapshotJournal<EmcSnapshot> emcJournal = new SnapshotJournal<>() {
+        @Override protected EmcSnapshot createSnapshot() { return new EmcSnapshot(buffer, slots.stack(STAR).copy()); }
+
+        @Override protected void revertToSnapshot(EmcSnapshot snapshot) {
+            buffer = snapshot.buffer();
+            slots.restore(STAR, snapshot.star());
+        }
+
+        @Override protected void onRootCommit(EmcSnapshot original) { setChanged(); }
+    };
 
     public CrateEntity(BlockPos position, BlockState state) {
         super(CreateEmc.CRATE_ENTITY.get(), position, state);
     }
 
-    public ItemStackHandler slots() { return slots; }
-    public ItemStack target() { return slots.getStackInSlot(TARGET); }
-    public boolean hasModule() { return slots.getStackInSlot(MODULE).is(CreateEmc.MODULE.get()); }
+    public ItemStacksResourceHandler slots() { return slots; }
+    public ItemStack target() { return slots.stack(TARGET); }
+    public boolean hasModule() { return slots.stack(MODULE).is(CreateEmc.MODULE.get()); }
     public boolean running() { return running; }
     public int status() { return status; }
-    public IItemHandler automation(Direction direction) {
+    public ResourceHandler<ItemResource> automation(Direction direction) {
         if (direction != null && level != null && level.isLoaded(worldPosition.relative(direction))
                 && level.getBlockEntity(worldPosition.relative(direction)) instanceof SchematicannonBlockEntity) return physical;
         return automation;
     }
 
-    public boolean ownsHandler(IItemHandler handler) { return handler == physical || handler == automation; }
+    public boolean ownsHandler(ResourceHandler<ItemResource> handler) { return handler == physical || handler == automation; }
 
     public boolean canUse(Player player) {
-        return !isRemoved() && player.level() == level && player.canInteractWithBlock(worldPosition, 4)
+        return !isRemoved() && player.level() == level && player.isWithinBlockInteractionRange(worldPosition, 4)
                 && (owner == null || owner.equals(player.getUUID()));
     }
 
@@ -100,7 +127,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
     }
 
     public void setTarget(ItemStack item) {
-        if (!ItemStack.isSameItemSameComponents(target(), item)) slots.setStackInSlot(TARGET, item.copyWithCount(1));
+        if (!ItemStack.isSameItemSameComponents(target(), item)) slots.setStack(TARGET, item.copyWithCount(1));
     }
 
     public void toggleRunning() {
@@ -160,7 +187,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
 
     private List<ItemStack> storage() {
         List<ItemStack> inventory = new ArrayList<>(STORAGE);
-        for (int slot = 0; slot < STORAGE; slot++) inventory.add(slots.getStackInSlot(slot).copy());
+        for (int slot = 0; slot < STORAGE; slot++) inventory.add(slots.stack(slot).copy());
         return inventory;
     }
 
@@ -200,7 +227,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
 
     private void writeStorage(List<ItemStack> inventory) {
         for (int slot = 0; slot < STORAGE; slot++) {
-            if (!ItemStack.matches(slots.getStackInSlot(slot), inventory.get(slot))) slots.setStackInSlot(slot, inventory.get(slot));
+            if (!ItemStack.matches(slots.stack(slot), inventory.get(slot))) slots.setStack(slot, inventory.get(slot));
         }
     }
 
@@ -215,21 +242,30 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         return count > 0 ? new Exchange(value, count) : null;
     }
 
-    public long availableEmc() { return useSources(Long.MAX_VALUE, EmcAction.SIMULATE); }
+    public long availableEmc() { return useSources(Long.MAX_VALUE, EmcAction.SIMULATE, null); }
 
     private boolean pay(long amount) {
         if (amount == 0) return true;
-        if (useSources(amount, EmcAction.SIMULATE) != amount) return false;
-        long charged = useSources(amount, EmcAction.EXECUTE);
-        if (charged == amount) return true;
-        insertEmc(charged, EmcAction.EXECUTE);
-        return false;
+        try (Transaction transaction = Transaction.openRoot()) {
+            if (!pay(amount, transaction)) return false;
+            transaction.commit();
+            return true;
+        }
     }
 
-    private long useSources(long amount, EmcAction action) {
+    private boolean pay(long amount, TransactionContext parent) {
+        try (Transaction transaction = Transaction.open(parent)) {
+            emcJournal.updateSnapshots(transaction);
+            if (useSources(amount, EmcAction.EXECUTE, transaction) != amount) return false;
+            transaction.commit();
+            return true;
+        }
+    }
+
+    private long useSources(long amount, EmcAction action, TransactionContext transaction) {
         long fromBuffer = Math.min(buffer, amount);
         long remaining = amount - fromBuffer;
-        ItemStack star = slots.getStackInSlot(STAR);
+        ItemStack star = slots.stack(STAR);
         if (remaining > 0 && !star.isEmpty()) {
             var holder = star.getCapability(PECapabilities.EMC_HOLDER_ITEM_CAPABILITY);
             if (holder != null) remaining -= holder.extractEmc(star, remaining, action);
@@ -238,14 +274,11 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
             for (Direction direction : Direction.values()) {
                 BlockPos neighbor = worldPosition.relative(direction);
                 if (!server.isLoaded(neighbor) || !(server.getBlockEntity(neighbor) instanceof CondenserBlockEntity condenser)) continue;
-                remaining -= ((EmcStorageAccess) condenser).createEmc$takeFromBuffer(remaining, action);
+                remaining -= ((EmcStorageAccess) condenser).createEmc$takeFromBuffer(remaining, transaction);
                 if (remaining == 0) break;
             }
         }
-        if (action.execute() && amount > remaining) {
-            buffer -= fromBuffer;
-            setChanged();
-        }
+        if (action.execute()) buffer -= fromBuffer;
         return amount - remaining;
     }
 
@@ -269,65 +302,80 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         return new CrateMenu(id, inventory, this);
     }
 
-    public void dropContents(Level level) {
+    @Override public void preRemoveSideEffects(BlockPos position, BlockState state) {
+        super.preRemoveSideEffects(position, state);
+        if (!(level instanceof ServerLevel)) return;
         for (int slot = 0; slot < TARGET; slot++) {
-            ItemStack stack = slots.getStackInSlot(slot);
+            ItemStack stack = slots.stack(slot);
             if (!stack.isEmpty()) Containers.dropItemStack(level, worldPosition.getX(), worldPosition.getY(), worldPosition.getZ(), stack);
         }
     }
 
-    @Override protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
-        super.saveAdditional(tag, registries);
-        tag.put("Items", slots.serializeNBT(registries));
-        if (owner != null) tag.putUUID("Owner", owner);
-        tag.putLong("Buffer", buffer);
-        tag.putBoolean("Running", running);
-    }
-
-    @Override protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
-        super.loadAdditional(tag, registries);
-        CompoundTag inventory = tag.getCompound("Items").copy();
-        if (inventory.getInt("Size") == LEGACY_STORAGE + 3) {
-            // The star, module and target followed the original 27 storage slots.
-            ListTag items = inventory.getList("Items", Tag.TAG_COMPOUND);
-            for (int i = 0; i < items.size(); i++) {
-                CompoundTag item = items.getCompound(i);
-                int slot = item.getInt("Slot");
-                if (slot >= LEGACY_STORAGE && slot < LEGACY_STORAGE + 3) {
-                    item.putInt("Slot", slot + STORAGE - LEGACY_STORAGE);
-                }
-            }
-        }
+    @Override protected void saveAdditional(ValueOutput output) {
+        super.saveAdditional(output);
+        var inventory = output.child("Items");
         inventory.putInt("Size", SLOTS);
-        slots.deserializeNBT(registries, inventory);
-        owner = tag.hasUUID("Owner") ? tag.getUUID("Owner") : null;
-        buffer = Math.max(0, tag.getLong("Buffer"));
-        running = tag.getBoolean("Running");
+        var entries = inventory.childrenList("Items");
+        for (int slot = 0; slot < SLOTS; slot++) {
+            ItemStack stack = slots.stack(slot);
+            if (stack.isEmpty()) continue;
+            var entry = entries.addChild();
+            entry.putInt("Slot", slot);
+            entry.store(ItemStack.MAP_CODEC, stack);
+        }
+        output.storeNullable("Owner", UUIDUtil.CODEC, owner);
+        output.putLong("Buffer", buffer);
+        output.putBoolean("Running", running);
     }
 
-    private final class AutomationInventory implements IItemHandler {
+    @Override protected void loadAdditional(ValueInput input) {
+        super.loadAdditional(input);
+        var inventory = input.childOrEmpty("Items");
+        boolean legacy = inventory.getIntOr("Size", SLOTS) == LEGACY_STORAGE + 3;
+        for (int slot = 0; slot < SLOTS; slot++) slots.restore(slot, ItemStack.EMPTY);
+        for (ValueInput entry : inventory.childrenListOrEmpty("Items")) {
+            int slot = entry.getIntOr("Slot", -1);
+            if (legacy && slot >= LEGACY_STORAGE && slot < LEGACY_STORAGE + 3) slot += STORAGE - LEGACY_STORAGE;
+            if (slot >= 0 && slot < SLOTS) slots.restore(slot, entry.read(ItemStack.MAP_CODEC).orElse(ItemStack.EMPTY));
+        }
+        owner = input.read("Owner", UUIDUtil.CODEC).orElse(null);
+        buffer = Math.max(0, input.getLongOr("Buffer", 0));
+        running = input.getBooleanOr("Running", false);
+    }
+
+    private final class AutomationInventory implements ResourceHandler<ItemResource> {
         private final boolean virtual;
 
         private AutomationInventory(boolean virtual) { this.virtual = virtual; }
 
-        @Override public int getSlots() { return virtual ? STORAGE + 1 : STORAGE; }
-        @Override public ItemStack getStackInSlot(int slot) {
-            if (isRemoved()) return ItemStack.EMPTY;
-            if (slot < STORAGE) return slots.getStackInSlot(slot);
+        @Override public int size() { return virtual ? STORAGE + 1 : STORAGE; }
+        private boolean isStorageSlot(int slot) { return Objects.checkIndex(slot, size()) < STORAGE; }
+
+        @Override public ItemResource getResource(int slot) {
+            if (isRemoved()) return ItemResource.EMPTY;
+            if (isStorageSlot(slot)) return slots.getResource(slot);
+            return getAmountAsLong(slot) == 0 ? ItemResource.EMPTY : ItemResource.of(target());
+        }
+        @Override public long getAmountAsLong(int slot) {
+            if (isRemoved()) return 0;
+            if (isStorageSlot(slot)) return slots.getAmountAsLong(slot);
             Exchange exchange = exchange(target(), target().getMaxStackSize());
-            return exchange == null ? ItemStack.EMPTY : target().copyWithCount(exchange.count());
+            return exchange == null ? 0 : exchange.count();
         }
-        @Override public ItemStack insertItem(int slot, ItemStack stack, boolean simulate) {
-            return !isRemoved() && slot < STORAGE ? slots.insertItem(slot, stack, simulate) : stack;
+        @Override public long getCapacityAsLong(int slot, ItemResource resource) {
+            return isStorageSlot(slot) ? slots.getCapacityAsLong(slot, resource) : 64;
         }
-        @Override public ItemStack extractItem(int slot, int amount, boolean simulate) {
-            if (isRemoved()) return ItemStack.EMPTY;
-            if (slot < STORAGE) return slots.extractItem(slot, amount, simulate);
-            Exchange exchange = exchange(target(), amount);
-            if (exchange == null || (!simulate && !pay(exchange.unitCost() * exchange.count()))) return ItemStack.EMPTY;
-            return target().copyWithCount(exchange.count());
+        @Override public boolean isValid(int slot, ItemResource resource) { return isStorageSlot(slot); }
+        @Override public int insert(int slot, ItemResource resource, int amount, TransactionContext transaction) {
+            return !isRemoved() && isStorageSlot(slot) ? slots.insert(slot, resource, amount, transaction) : 0;
         }
-        @Override public int getSlotLimit(int slot) { return 64; }
-        @Override public boolean isItemValid(int slot, ItemStack stack) { return slot < STORAGE; }
+        @Override public int extract(int slot, ItemResource resource, int amount, TransactionContext transaction) {
+            if (isRemoved()) return 0;
+            if (isStorageSlot(slot)) return slots.extract(slot, resource, amount, transaction);
+            ItemStack target = target();
+            if (!resource.matches(target)) return 0;
+            Exchange exchange = exchange(target, amount);
+            return exchange != null && pay(exchange.unitCost() * exchange.count(), transaction) ? exchange.count() : 0;
+        }
     }
 }

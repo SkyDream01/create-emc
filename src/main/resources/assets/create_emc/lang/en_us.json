@@ -43,7 +43,7 @@
   "create_emc.checklist.exact_variant": "Exact variants to supply manually",
   "create_emc.checklist.item": "%s × %s",
   "create_emc.ponder.tag.emc": "EMC Logistics",
-  "create_emc.ponder.tag.emc.description": "Use ProjectE's EMC to supply items and craft recipes.",
+  "create_emc.ponder.tag.emc.description": "Use Equivox's EMC to supply items and craft recipes.",
   "create_emc.ponder.energy_crate.header": "Exchanging items with the Energy Crate",
   "create_emc.ponder.energy_crate.text_1": "Open the Energy Crate and put a charged Klein Star in its dedicated slot to supply EMC.",
   "create_emc.ponder.energy_crate.text_2": "A collector or relay touching the crate can send it EMC. An adjacent condenser can also pay for exchanges.",

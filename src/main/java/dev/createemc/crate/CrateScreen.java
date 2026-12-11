@@ -1,7 +1,7 @@
 package dev.createemc.crate;
 
 import dev.createemc.CreateEmc;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
@@ -11,7 +11,6 @@ import net.minecraft.world.entity.player.Inventory;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.client.ClientHooks;
 import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
 
 @EventBusSubscriber(modid = CreateEmc.ID, value = Dist.CLIENT)
@@ -35,9 +34,7 @@ public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
     }
 
     public CrateScreen(CrateMenu menu, Inventory inventory, Component title) {
-        super(menu, inventory, title);
-        imageWidth = CrateMenu.WIDTH;
-        imageHeight = CrateMenu.HEIGHT;
+        super(menu, inventory, title, CrateMenu.WIDTH, CrateMenu.HEIGHT);
         titleLabelX = CrateMenu.GRID_X - 1;
         titleLabelY = CrateMenu.STORAGE_Y - 12;
         inventoryLabelX = titleLabelX;
@@ -47,7 +44,7 @@ public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
     @Override protected void init() {
         super.init();
         button(label("standalone"), "choose_item", 13, 139,
-                () -> ClientHooks.pushGuiLayer(minecraft, new CrateTargetScreen(menu)));
+                () -> minecraft.gui.pushScreenLayer(new CrateTargetScreen(menu)));
         buyOne = button(Component.literal("+1"), "buy_one", 157, 18, () -> click(CrateMenu.BUY_ONE));
         buyStack = button(Component.literal("+\u25A4"), "buy_stack", 177, 18, () -> click(CrateMenu.BUY_STACK));
         craft = addRenderableWidget(Button.builder(Component.literal("\u25B6"), ignored -> click(CrateMenu.TOGGLE_CRAFT))
@@ -84,10 +81,9 @@ public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
         craft.setTooltip(Tooltip.create(tooltip));
     }
 
-    @Override public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+    @Override public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         updateControls();
-        super.render(graphics, mouseX, mouseY, partialTick);
-        renderTooltip(graphics, mouseX, mouseY);
+        super.extractRenderState(graphics, mouseX, mouseY, partialTick);
         if (hoveredSlot == null || hoveredSlot.hasItem() || !menu.getCarried().isEmpty()) return;
         Component help = switch (hoveredSlot.index) {
             case CrateEntity.STAR -> label("star");
@@ -95,12 +91,13 @@ public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
             case CrateEntity.TARGET -> label("target_help");
             default -> null;
         };
-        if (help != null) graphics.renderTooltip(font, help, mouseX, mouseY);
+        if (help != null) graphics.setTooltipForNextFrame(font, help, mouseX, mouseY);
     }
 
-    @Override protected void renderBg(GuiGraphics graphics, float tick, int mouseX, int mouseY) {
-        graphics.pose().pushPose();
-        graphics.pose().translate(leftPos, topPos, 0);
+    @Override public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float tick) {
+        super.extractBackground(graphics, mouseX, mouseY, tick);
+        graphics.pose().pushMatrix();
+        graphics.pose().translate(leftPos, topPos);
         graphics.fill(0, 0, imageWidth, imageHeight, INK);
         graphics.fill(1, 1, imageWidth - 1, imageHeight - 1, RIM_SHADOW);
         graphics.fill(1, 1, imageWidth - 3, imageHeight - 3, RIM_LIGHT);
@@ -112,7 +109,7 @@ public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
         graphics.fill(39, 9, 161, 35, BRASS);
         graphics.fill(37, 11, 163, 33, BRASS);
         graphics.fill(40, 11, 160, 33, INK);
-        graphics.hLine(41, 158, 11, GOLD_LIGHT);
+        graphics.horizontalLine(41, 158, 11, GOLD_LIGHT);
         for (int x = 42; x < 160; x += 8) graphics.fill(x, 31, x + 1, 33, BRASS);
 
         for (var slot : menu.slots) {
@@ -123,22 +120,22 @@ public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
             graphics.fill(x + 1, y + 1, x + 17, y + 17, SLOT_FACE);
         }
         if (!menu.getSlot(CrateEntity.STAR).hasItem()) {
-            graphics.drawCenteredString(font, "\u2726", 22, 18, GOLD_LIGHT);
+            graphics.centeredText(font, "\u2726", 22, 18, GOLD_LIGHT);
         }
         if (!menu.hasModule()) {
-            graphics.drawCenteredString(font, "\u2699", 182, 18, 0xFFE0DED5);
+            graphics.centeredText(font, "\u2699", 182, 18, 0xFFE0DED5);
         }
         if (!menu.hasTarget()) {
-            graphics.drawCenteredString(font, "\u2295", 209, 18, 0xFFE0DED5);
+            graphics.centeredText(font, "\u2295", 209, 18, 0xFFE0DED5);
         }
-        graphics.pose().popPose();
+        graphics.pose().popMatrix();
     }
 
-    @Override protected void renderLabels(GuiGraphics graphics, int mouseX, int mouseY) {
-        graphics.drawString(font, title, titleLabelX, titleLabelY, INK, false);
-        graphics.drawString(font, playerInventoryTitle, inventoryLabelX, inventoryLabelY, INK, false);
-        graphics.drawCenteredString(font, "EMC", 100, 13, GOLD_LIGHT);
-        graphics.drawCenteredString(font, Long.toString(menu.availableEmc()), 100, 22, RIM_LIGHT);
+    @Override protected void extractLabels(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
+        graphics.text(font, title, titleLabelX, titleLabelY, INK, false);
+        graphics.text(font, playerInventoryTitle, inventoryLabelX, inventoryLabelY, INK, false);
+        graphics.centeredText(font, "EMC", 100, 13, GOLD_LIGHT);
+        graphics.centeredText(font, Long.toString(menu.availableEmc()), 100, 22, RIM_LIGHT);
     }
 
     private static MutableComponent label(String key) {

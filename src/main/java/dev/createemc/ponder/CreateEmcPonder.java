@@ -3,18 +3,18 @@ package dev.createemc.ponder;
 import com.simibubi.create.content.schematics.cannon.LaunchedItem;
 import com.simibubi.create.content.schematics.cannon.SchematicannonBlockEntity;
 import com.simibubi.create.foundation.ponder.CreateSceneBuilder;
+import com.yaskulsky.equivox.gameObjs.registries.PEItems;
 import dev.createemc.CreateEmc;
-import moze_intel.projecte.gameObjs.registries.PEItems;
-import net.createmod.catnip.math.Pointing;
-import net.createmod.ponder.api.registration.PonderPlugin;
-import net.createmod.ponder.api.registration.PonderSceneRegistrationHelper;
-import net.createmod.ponder.api.registration.PonderTagRegistrationHelper;
-import net.createmod.ponder.api.scene.SceneBuilder;
-import net.createmod.ponder.api.scene.SceneBuildingUtil;
-import net.createmod.ponder.foundation.PonderIndex;
+import net.createmod.catnip.api.math.Pointing;
+import net.createmod.ponder.api.client.PonderIndex;
+import net.createmod.ponder.api.client.registration.PonderPlugin;
+import net.createmod.ponder.api.client.registration.PonderSceneRegistrationHelper;
+import net.createmod.ponder.api.client.registration.PonderTagRegistrationHelper;
+import net.createmod.ponder.api.client.scene.SceneBuilder;
+import net.createmod.ponder.api.client.scene.SceneBuildingUtil;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -25,7 +25,7 @@ import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 
 @EventBusSubscriber(modid = CreateEmc.ID, value = Dist.CLIENT)
 public final class CreateEmcPonder implements PonderPlugin {
-    private static final ResourceLocation EMC = ResourceLocation.fromNamespaceAndPath(CreateEmc.ID, "emc");
+    private static final Identifier EMC = Identifier.fromNamespaceAndPath(CreateEmc.ID, "emc");
 
     @SubscribeEvent
     public static void register(FMLClientSetupEvent event) {
@@ -38,7 +38,7 @@ public final class CreateEmcPonder implements PonderPlugin {
     }
 
     @Override
-    public void registerScenes(PonderSceneRegistrationHelper<ResourceLocation> helper) {
+    public void registerScenes(PonderSceneRegistrationHelper<Identifier> helper) {
         helper.addStoryBoard(CreateEmc.CRATE_ITEM.getId(), "energy_crate", CreateEmcPonder::energyCrate, EMC);
         helper.addStoryBoard(CreateEmc.CRATE_ITEM.getId(), "crate_and_cannon", CreateEmcPonder::cannonSupply, EMC)
                 .orderAfter("energy_crate");
@@ -46,10 +46,10 @@ public final class CreateEmcPonder implements PonderPlugin {
     }
 
     @Override
-    public void registerTags(PonderTagRegistrationHelper<ResourceLocation> helper) {
+    public void registerTags(PonderTagRegistrationHelper<Identifier> helper) {
         helper.registerTag(EMC)
                 .title("EMC Logistics")
-                .description("Use ProjectE's EMC to supply items and craft recipes.")
+                .description("Use Equivox's EMC to supply items and craft recipes.")
                 .item(CreateEmc.CRATE_ITEM.get())
                 .addToIndex()
                 .register();

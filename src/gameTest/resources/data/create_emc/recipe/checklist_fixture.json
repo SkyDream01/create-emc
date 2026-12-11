@@ -2,8 +2,8 @@
   "type": "minecraft:crafting_shaped",
   "pattern": ["AAA", " B "],
   "key": {
-    "A": { "item": "minecraft:debug_stick" },
-    "B": { "item": "minecraft:redstone" }
+    "A": "minecraft:debug_stick",
+    "B": "minecraft:redstone"
   },
   "result": { "id": "minecraft:knowledge_book" }
 }
