@@ -1,0 +1,88 @@
+package dev.createemc;
+
+import com.simibubi.create.AllCreativeModeTabs;
+import dev.createemc.crate.CrateBlock;
+import dev.createemc.crate.CrateEntity;
+import dev.createemc.crate.CrateMenu;
+import dev.createemc.crate.CraftingPreviewPayload;
+import dev.createemc.crate.SetTargetPayload;
+import dev.createemc.emc.Knowledge;
+import moze_intel.projecte.api.capabilities.PECapabilities;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.item.CreativeModeTab;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.common.extensions.IMenuTypeExtension;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredRegister;
+
+@Mod(CreateEmc.ID)
+public final class CreateEmc {
+    public static final String ID = "create_emc";
+    private static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks(ID);
+    private static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(ID);
+    private static final DeferredRegister<BlockEntityType<?>> ENTITIES = DeferredRegister.create(Registries.BLOCK_ENTITY_TYPE, ID);
+    private static final DeferredRegister<MenuType<?>> MENUS = DeferredRegister.create(Registries.MENU, ID);
+    private static final DeferredRegister<CreativeModeTab> TABS = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, ID);
+
+    public static final net.neoforged.neoforge.registries.DeferredBlock<CrateBlock> CRATE = BLOCKS.register("energy_crate",
+            () -> new CrateBlock(BlockBehaviour.Properties.ofFullCopy(Blocks.BARREL)));
+    public static final net.neoforged.neoforge.registries.DeferredItem<?> CRATE_ITEM = ITEMS.registerSimpleBlockItem(CRATE);
+    public static final net.neoforged.neoforge.registries.DeferredItem<Item> MODULE = ITEMS.registerSimpleItem("autocrafting_module");
+    public static final java.util.function.Supplier<BlockEntityType<CrateEntity>> CRATE_ENTITY = ENTITIES.register("energy_crate",
+            () -> BlockEntityType.Builder.of(CrateEntity::new, CRATE.get()).build(null));
+    public static final java.util.function.Supplier<MenuType<CrateMenu>> CRATE_MENU = MENUS.register("energy_crate",
+            () -> IMenuTypeExtension.create((id, inventory, buffer) -> new CrateMenu(id, inventory)));
+    public static final DeferredHolder<CreativeModeTab, CreativeModeTab> CREATIVE_TAB = TABS.register("main",
+            () -> CreativeModeTab.builder()
+                    .title(Component.translatable("itemGroup.create_emc"))
+                    .icon(() -> CRATE_ITEM.get().getDefaultInstance())
+                    .withTabsBefore(AllCreativeModeTabs.BASE_CREATIVE_TAB.getKey())
+                    .displayItems((parameters, output) -> {
+                        output.accept(CRATE_ITEM.get());
+                        output.accept(MODULE.get());
+                    })
+                    .build());
+
+    public CreateEmc(IEventBus bus) {
+        BLOCKS.register(bus);
+        ITEMS.register(bus);
+        ENTITIES.register(bus);
+        MENUS.register(bus);
+        TABS.register(bus);
+        bus.addListener(this::capabilities);
+        bus.addListener(this::network);
+        NeoForge.EVENT_BUS.addListener(Knowledge::onLogin);
+    }
+
+    private void capabilities(RegisterCapabilitiesEvent event) {
+        event.registerBlockEntity(Capabilities.ItemHandler.BLOCK, CRATE_ENTITY.get(), CrateEntity::automation);
+        event.registerBlockEntity(PECapabilities.EMC_STORAGE_CAPABILITY, CRATE_ENTITY.get(), (crate, side) -> crate);
+    }
+
+    private void network(RegisterPayloadHandlersEvent event) {
+        event.registrar("3")
+                .playToServer(SetTargetPayload.TYPE, SetTargetPayload.CODEC, (payload, context) -> {
+                    if (context.player() instanceof ServerPlayer player && player.containerMenu instanceof CrateMenu menu
+                            && menu.containerId == payload.containerId()) {
+                        menu.selectTarget(player, payload);
+                    }
+                })
+                .playToClient(CraftingPreviewPayload.TYPE, CraftingPreviewPayload.CODEC, (payload, context) -> {
+                    if (context.player().containerMenu instanceof CrateMenu menu && menu.containerId == payload.containerId()) {
+                        menu.receivePreview(payload);
+                    }
+                });
+    }
+}

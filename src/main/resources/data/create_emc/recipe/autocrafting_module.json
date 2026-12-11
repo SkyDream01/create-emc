@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [" B ", "ICE", " P "],
+  "key": {
+    "B": { "item": "create:brass_sheet" },
+    "I": { "tag": "c:plates/iron" },
+    "E": { "item": "create:electron_tube" },
+    "P": { "item": "create:precision_mechanism" },
+    "C": { "item": "minecraft:crafter" }
+  },
+  "result": { "id": "create_emc:autocrafting_module" }
+}

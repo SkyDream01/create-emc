@@ -1,0 +1,65 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.150'
+}
+
+group = 'dev.createemc'
+version = providers.gradleProperty('mod_version').get()
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+sourceSets {
+    gameTest {
+        compileClasspath += main.output + main.compileClasspath
+        runtimeClasspath += main.output + main.runtimeClasspath
+    }
+}
+
+repositories {
+    maven { url = 'https://www.cursemaven.com'; content { includeGroup 'curse.maven' } }
+    maven { url = 'https://maven.createmod.net'; content { includeGroup 'net.createmod.ponder' } }
+    maven { url = 'https://maven.ithundxr.dev/snapshots'; content { includeGroup 'com.tterrag.registrate' } }
+}
+
+dependencies {
+    // The release contains the matching runtime versions of Registrate, Ponder and Flywheel.
+    implementation 'curse.maven:create-328085:7963363'
+    compileOnly('net.createmod.ponder:ponder-neoforge:1.0.82+mc1.21.1') { transitive = false }
+    compileOnly('com.tterrag.registrate:Registrate:MC1.21-1.3.0+67') { transitive = false }
+    implementation 'curse.maven:projecte-226410:6611984'
+}
+
+neoForge {
+    version = '21.1.268'
+    runs {
+        client { client() }
+        server {
+            server()
+            programArgument '--nogui'
+        }
+        gameTestServer {
+            type = 'gameTestServer'
+            gameDirectory = file('run/gametest')
+            systemProperty 'neoforge.enabledGameTestNamespaces', 'create_emc'
+        }
+    }
+    mods {
+        create_emc {
+            sourceSet sourceSets.main
+            sourceSet sourceSets.gameTest
+        }
+    }
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+
+tasks.named('processResources', ProcessResources) {
+    def modMetadata = [mod_version: project.version]
+    inputs.properties(modMetadata)
+    filesMatching('META-INF/neoforge.mods.toml') {
+        expand(modMetadata)
+    }
+}
+
+tasks.named('jar', Jar) {
+    from('LICENSE') { into 'META-INF' }
+}

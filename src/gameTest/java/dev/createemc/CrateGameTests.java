@@ -1,0 +1,398 @@
+package dev.createemc;
+
+import com.simibubi.create.AllBlocks;
+import com.simibubi.create.AllDataComponents;
+import com.simibubi.create.AllItems;
+import com.simibubi.create.content.schematics.SchematicItem;
+import com.simibubi.create.content.schematics.cannon.SchematicannonBlockEntity;
+import com.simibubi.create.content.schematics.requirement.ItemRequirement;
+import com.simibubi.create.content.schematics.requirement.ItemRequirement.ItemUseType;
+import com.simibubi.create.content.schematics.requirement.ItemRequirement.StackRequirement;
+import com.simibubi.create.foundation.utility.CreatePaths;
+import dev.createemc.cannon.CannonSupply;
+import dev.createemc.cannon.EmcChecklist;
+import dev.createemc.crafting.CraftingPlanner.State;
+import dev.createemc.crate.CrateEntity;
+import dev.createemc.crate.CrateMenu;
+import dev.createemc.emc.Knowledge;
+import java.io.IOException;
+import java.math.BigInteger;
+import java.nio.file.Files;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import moze_intel.projecte.api.ItemInfo;
+import moze_intel.projecte.api.capabilities.PECapabilities;
+import moze_intel.projecte.api.capabilities.block_entity.IEmcStorage.EmcAction;
+import moze_intel.projecte.gameObjs.registries.PEBlocks;
+import moze_intel.projecte.gameObjs.registries.PEItems;
+import net.minecraft.ChatFormatting;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.TextColor;
+import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.CreativeModeTab;
+import net.minecraft.world.item.CreativeModeTabs;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.crafting.CraftingInput;
+import net.minecraft.world.item.crafting.RecipeType;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
+import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.OnDatapackSyncEvent;
+import net.neoforged.neoforge.gametest.GameTestHolder;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import net.neoforged.neoforge.items.ItemStackHandler;
+
+@GameTestHolder(CreateEmc.ID)
+@PrefixGameTestTemplate(false)
+public final class CrateGameTests {
+    private static final BlockPos CRATE = new BlockPos(2, 1, 2);
+
+    @GameTest(template = "crate_test")
+    public static void crateMigratesLegacySlotsAndExposesDoubleChestStorage(GameTestHelper test) {
+        var crate = crate(test, Items.COBBLESTONE).crate;
+        var registries = test.getLevel().registryAccess();
+        var legacy = new ItemStackHandler(30);
+        var star = PEItems.KLEIN_STAR_EIN.asStack();
+        var module = CreateEmc.MODULE.get().getDefaultInstance();
+        var target = new ItemStack(Items.STONE);
+        legacy.setStackInSlot(26, new ItemStack(Items.IRON_INGOT, 64));
+        legacy.setStackInSlot(27, star);
+        legacy.setStackInSlot(28, module);
+        legacy.setStackInSlot(29, target);
+        var saved = new CompoundTag();
+        saved.put("Items", legacy.serializeNBT(registries));
+        saved.putBoolean("Running", true);
+        crate.loadWithComponents(saved, registries);
+
+        test.assertTrue(ItemStack.matches(crate.slots().getStackInSlot(CrateEntity.STAR), star), "Legacy star slot");
+        test.assertTrue(ItemStack.matches(crate.slots().getStackInSlot(CrateEntity.MODULE), module), "Legacy module slot");
+        test.assertTrue(ItemStack.matches(crate.target(), target) && crate.running(), "Legacy target and running state");
+        test.assertValueEqual(total(crate, Items.IRON_INGOT), 64L, "Legacy storage");
+        test.assertTrue(crate.slots().getStackInSlot(27).isEmpty(), "Expansion starts with empty storage slots");
+
+        var automation = crate.automation(null);
+        test.assertValueEqual(automation.getSlots(), 55, "54 physical slots and one virtual output");
+        test.assertTrue(automation.insertItem(53, new ItemStack(Items.GOLD_INGOT, 64), false).isEmpty(),
+                "Automation should be able to fill the last physical slot");
+        crate.loadWithComponents(crate.saveWithoutMetadata(registries), registries);
+        test.assertValueEqual(total(crate, Items.GOLD_INGOT), 64L, "Expanded storage survives a save and reload");
+        test.assertTrue(crate.hasModule() && ItemStack.matches(crate.target(), target), "Current slots survive a save and reload");
+
+        var menu = new CrateMenu(1, test.makeMockPlayer(GameType.SURVIVAL).getInventory(), crate);
+        var first = menu.getSlot(0);
+        for (int i = 0; i < 54; i++) {
+            var slot = menu.getSlot(i);
+            test.assertTrue(slot.x == first.x + i % 9 * 18 && slot.y == first.y + i / 9 * 18,
+                    "One contiguous 9-by-6 grid at slot " + i);
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void revisedRecipesUseNewIngredientsAndReturnTheStone(GameTestHelper test) {
+        var level = test.getLevel();
+        var stone = PEItems.PHILOSOPHERS_STONE.asStack();
+        stone.set(DataComponents.CUSTOM_NAME, Component.literal("Catalyst"));
+        CraftingInput crateInput = CraftingInput.of(3, 3, List.of(
+                AllItems.BRASS_SHEET.asStack(), stone, AllItems.BRASS_SHEET.asStack(),
+                AllBlocks.ANDESITE_CASING.asStack(), new ItemStack(PEBlocks.ALCHEMICAL_CHEST), AllBlocks.ANDESITE_CASING.asStack(),
+                AllItems.BRASS_SHEET.asStack(), AllItems.PRECISION_MECHANISM.asStack(), AllItems.BRASS_SHEET.asStack()));
+        var recipes = level.getRecipeManager();
+        var crateRecipe = recipes.getRecipeFor(RecipeType.CRAFTING, crateInput, level).orElseThrow().value();
+        test.assertTrue(crateRecipe.assemble(crateInput, level.registryAccess()).is(CreateEmc.CRATE_ITEM.get()), "Crate recipe output");
+        var leftovers = crateRecipe.getRemainingItems(crateInput);
+        test.assertTrue(ItemStack.matches(leftovers.get(1), stone), "The Philosopher's Stone is returned with its components");
+        test.assertValueEqual(leftovers.stream().filter(stack -> !stack.isEmpty()).count(), 1L, "Only the stone is returned");
+
+        CraftingInput moduleInput = CraftingInput.of(3, 3, List.of(
+                ItemStack.EMPTY, AllItems.BRASS_SHEET.asStack(), ItemStack.EMPTY,
+                AllItems.IRON_SHEET.asStack(), new ItemStack(Items.CRAFTER), AllItems.ELECTRON_TUBE.asStack(),
+                ItemStack.EMPTY, AllItems.PRECISION_MECHANISM.asStack(), ItemStack.EMPTY));
+        var moduleRecipe = recipes.getRecipeFor(RecipeType.CRAFTING, moduleInput, level).orElseThrow().value();
+        test.assertTrue(moduleRecipe.assemble(moduleInput, level.registryAccess()).is(CreateEmc.MODULE.get()),
+                "An iron sheet and electron tube match the module recipe");
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void creativeItemsUseTheDedicatedTab(GameTestHelper test) {
+        var parameters = new CreativeModeTab.ItemDisplayParameters(test.getLevel().enabledFeatures(), false,
+                test.getLevel().registryAccess());
+        var tab = CreateEmc.CREATIVE_TAB.get();
+        var redstone = BuiltInRegistries.CREATIVE_MODE_TAB.get(CreativeModeTabs.REDSTONE_BLOCKS);
+        tab.buildContents(parameters);
+        redstone.buildContents(parameters);
+        var crate = CreateEmc.CRATE_ITEM.get().getDefaultInstance();
+        var module = CreateEmc.MODULE.get().getDefaultInstance();
+        test.assertTrue(tab.contains(crate) && tab.contains(module), "The EMC tab should contain both items");
+        test.assertFalse(redstone.contains(crate) || redstone.contains(module), "The EMC items should be absent from the redstone tab");
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void emcBookFormatsCountsAndPaginatesLikeCreate(GameTestHelper test) {
+        crate(test, Items.IRON_INGOT);
+        test.setBlock(CRATE.east(), AllBlocks.SCHEMATICANNON.get());
+        var checklist = new EmcChecklist(test.getBlockEntity(CRATE.east()));
+        checklist.require(new ItemRequirement(ItemUseType.CONSUME, List.of(new ItemStack(Items.IRON_INGOT, 175),
+                new ItemStack(Items.GOLD_INGOT), new ItemStack(Items.DIAMOND), new ItemStack(Items.EMERALD),
+                new ItemStack(Items.REDSTONE), new ItemStack(Items.LAPIS_LAZULI), new ItemStack(Items.DIRT),
+                new ItemStack(Items.COBBLESTONE))));
+        var pages = checklist.createWrittenBook().get(DataComponents.WRITTEN_BOOK_CONTENT).pages();
+        var firstPage = pages.getFirst().raw();
+        var ironEntry = firstPage.getSiblings().stream()
+                .filter(line -> line.getString().endsWith("\n x175 | 2\u25A4 +47")).findFirst().orElseThrow();
+        var parts = ironEntry.getSiblings();
+        test.assertValueEqual(parts.get(0).getStyle().getColor(), TextColor.fromLegacyFormat(ChatFormatting.BLUE), "Item name color");
+        test.assertValueEqual(parts.get(1).getStyle().getColor(), TextColor.fromLegacyFormat(ChatFormatting.BLACK), "Count color");
+        test.assertValueEqual(parts.get(2).getStyle().getColor(), TextColor.fromLegacyFormat(ChatFormatting.GRAY), "Stack breakdown color");
+        var secondPage = pages.get(1).raw();
+        test.assertValueEqual(secondPage.getSiblings().stream().filter(line -> line.getString().contains("\n x")).count(),
+                5L, "Material entries on the second page");
+        test.assertTrue(secondPage.getString().endsWith("\n >>>"), "The middle page should show the continuation marker");
+        test.assertValueEqual(pages.size(), 3, "The book should contain just the EMC pages");
+        test.assertFalse(pages.getLast().raw().getString().contains(">>>"), "The last EMC page should end the book");
+        var clipboard = checklist.createWrittenClipboard().get(AllDataComponents.CLIPBOARD_CONTENT);
+        test.assertValueEqual(clipboard.pages().size(), 2, "The clipboard should contain just the EMC pages");
+        test.setBlock(CRATE, Blocks.AIR);
+        test.assertFalse(checklist.createWrittenBook().get(DataComponents.WRITTEN_BOOK_CONTENT).pages().getFirst().raw()
+                .getString().contains("create_emc.checklist.title"), "A cannon without an energy crate should keep Create's checklist");
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void wirelessConversionExpandsToBaseIngredients(GameTestHelper test) {
+        Item linked = BuiltInRegistries.ITEM.getOptional(ResourceLocation.fromNamespaceAndPath("create_connected", "linked_transmitter"))
+                .orElse(Items.STRUCTURE_VOID);
+        if (linked != Items.STRUCTURE_VOID) {
+            var recipes = test.getLevel().getRecipeManager();
+            for (String variant : List.of("linked_transmitter", "redstone_link")) {
+                var recipe = ResourceLocation.fromNamespaceAndPath("create_connected", "crafting/kinetics/" + variant + "_from_conversion");
+                test.assertTrue(recipes.byKey(recipe).isPresent(), "Create: Connected's conversion recipe must be available: " + recipe);
+            }
+        }
+        CrateEntity crate = crate(test, linked).crate;
+        crate.slots().setStackInSlot(CrateEntity.MODULE, CreateEmc.MODULE.get().getDefaultInstance());
+        Item terminal = AllBlocks.REDSTONE_LINK.get().asItem();
+        Item coil = AllItems.TRANSMITTER.get();
+        Item casing = AllBlocks.ANDESITE_CASING.get().asItem();
+        Item plate = AllItems.COPPER_SHEET.get();
+        var missing = crate.planner().acquire(crate.snapshot(), new ItemStack(linked), 1, true).missing();
+        test.assertValueEqual(missing.getOrDefault(ItemInfo.fromItem(casing), 0L), 1L, "Andesite casing required for the direct terminal recipe");
+        test.assertValueEqual(missing.getOrDefault(ItemInfo.fromItem(plate), 0L), 3L, "Copper sheets required to craft the coil");
+        test.assertFalse(missing.containsKey(ItemInfo.fromItem(linked)) || missing.containsKey(ItemInfo.fromItem(terminal))
+                || missing.containsKey(ItemInfo.fromItem(coil)), "The forecast should expand the wireless parts");
+
+        State materials = new State(List.of(new ItemStack(plate, 3), new ItemStack(Items.LIGHTNING_ROD),
+                new ItemStack(Items.REDSTONE), new ItemStack(casing), new ItemStack(linked)));
+        State plan = crate.planner().craftOnce(materials, new ItemStack(linked));
+        test.assertTrue(plan != null, "The controller must be craftable from its base ingredients");
+        test.assertValueEqual(plan.stock().get(ItemInfo.fromItem(linked)), 2L, "Crafting must add to stock rather than recycle the existing transmitter");
+        test.assertValueEqual(plan.stock().get(ItemInfo.fromItem(terminal)), 1L, "One terminal left from the two-item recipe");
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void recipeChoiceLeavesMaterialsForFollowingSlots(GameTestHelper test) {
+        Fixture fixture = crate(test, Items.REPEATING_COMMAND_BLOCK);
+        CrateEntity crate = fixture.crate;
+        crate.slots().setStackInSlot(CrateEntity.MODULE, CreateEmc.MODULE.get().getDefaultInstance());
+        State materials = new State(List.of(new ItemStack(Items.GOLD_INGOT), new ItemStack(Items.REDSTONE)));
+        var plan = crate.planner().craftOnce(materials, new ItemStack(Items.REPEATING_COMMAND_BLOCK));
+        test.assertTrue(plan != null, "The later slot must trigger retrying the first ingredient's alternate recipe");
+        test.assertValueEqual(plan.stock(), java.util.Map.of(ItemInfo.fromItem(Items.REPEATING_COMMAND_BLOCK), 1L),
+                "The alternate recipe should leave the gold for the second slot");
+
+        var gold = ItemInfo.fromItem(Items.GOLD_INGOT);
+        var redstone = ItemInfo.fromItem(Items.REDSTONE);
+        Knowledge.learn(test.getLevel(), fixture.owner, Set.of(gold, redstone));
+        crate.insertEmc(Knowledge.value(gold), EmcAction.EXECUTE);
+        var cheaper = crate.planner().craftOnce(crate.snapshot(), new ItemStack(Items.COMMAND_BLOCK_MINECART));
+        test.assertValueEqual(cheaper.cost(), BigInteger.valueOf(Knowledge.value(redstone)), "Prefer the cheaper of two workable recipes");
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void exchangeChargesOnlyExtractedItems(GameTestHelper test) {
+        Fixture fixture = crate(test, Items.DIAMOND);
+        CrateEntity crate = fixture.crate;
+        var info = ItemInfo.fromItem(Items.DIAMOND);
+        long unit = Knowledge.value(info);
+        test.assertTrue(unit > 0, "ProjectE must have mapped diamonds");
+        ItemStack star = PEItems.KLEIN_STAR_EIN.asStack();
+        var battery = star.getCapability(PECapabilities.EMC_HOLDER_ITEM_CAPABILITY);
+        battery.insertEmc(star, unit * 2, EmcAction.EXECUTE);
+        crate.slots().setStackInSlot(CrateEntity.STAR, star);
+
+        var output = test.getLevel().getCapability(Capabilities.ItemHandler.BLOCK, crate.getBlockPos(), Direction.DOWN);
+        test.assertTrue(output.extractItem(CrateEntity.STORAGE, 64, true).isEmpty(), "Unlearned diamonds must not be exchanged");
+        Knowledge.learn(test.getLevel(), fixture.owner, Set.of(info));
+        test.assertValueEqual(output.extractItem(CrateEntity.STORAGE, 64, true).getCount(), 2, "Simulated output");
+        test.assertValueEqual(battery.getStoredEmc(star), unit * 2, "EMC after simulation");
+        test.assertValueEqual(output.extractItem(CrateEntity.STORAGE, 1, false).getCount(), 1, "Extracted diamonds");
+        test.assertValueEqual(battery.getStoredEmc(star), unit, "EMC after one diamond");
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void standaloneCraftsAndLearnsIntermediateAndResult(GameTestHelper test) {
+        Fixture fixture = crate(test, Items.STICK);
+        CrateEntity crate = fixture.crate;
+        crate.slots().setStackInSlot(CrateEntity.MODULE, CreateEmc.MODULE.get().getDefaultInstance());
+        crate.slots().setStackInSlot(0, new ItemStack(Items.OAK_LOG));
+        crate.toggleRunning();
+        test.succeedWhen(() -> {
+            test.assertValueEqual(total(crate, Items.STICK), 4L, "Crafted sticks");
+            test.assertValueEqual(total(crate, Items.OAK_PLANKS), 2L, "Leftover planks");
+            var learned = Knowledge.learned(test.getLevel(), fixture.owner);
+            test.assertTrue(learned.test(ItemInfo.fromItem(Items.STICK)), "The result should be learned");
+            test.assertTrue(learned.test(ItemInfo.fromItem(Items.OAK_PLANKS)), "The intermediate should be learned");
+        });
+    }
+
+    @GameTest(template = "crate_test")
+    public static void mechanicalCraftingUsesTheActualRecipeGrid(GameTestHelper test) {
+        Item target = AllBlocks.CRUSHING_WHEEL.asItem();
+        CrateEntity crate = crate(test, target).crate;
+        crate.slots().setStackInSlot(CrateEntity.MODULE, CreateEmc.MODULE.get().getDefaultInstance());
+        crate.slots().setStackInSlot(0, AllItems.ANDESITE_ALLOY.asStack(16));
+        crate.slots().setStackInSlot(1, new ItemStack(Items.OAK_PLANKS, 4));
+        crate.slots().setStackInSlot(2, new ItemStack(Items.STONE));
+        State preview = crate.planner().previewCraft(crate.snapshot(), crate.target());
+        test.assertTrue(preview != null && preview.missing().isEmpty(), "Mechanical recipe preview should use stored ingredients");
+        test.assertValueEqual(preview.stock().get(ItemInfo.fromItem(target)), 2L, "Preview covers one mechanical recipe batch");
+        crate.toggleRunning();
+        test.succeedWhen(() -> {
+            test.assertValueEqual(total(crate, target), 2L, "Mechanical crafting recipe output");
+            test.assertValueEqual(total(crate, AllItems.ANDESITE_ALLOY.get()), 0L, "Used alloy");
+        });
+    }
+
+    @GameTest(template = "crate_test")
+    public static void checklistDeductsStoredBaseIngredients(GameTestHelper test) {
+        Fixture fixture = crate(test, Items.KNOWLEDGE_BOOK);
+        CrateEntity crate = fixture.crate;
+        var redstone = ItemInfo.fromItem(Items.REDSTONE);
+        var base = ItemInfo.fromItem(Items.DEBUG_STICK);
+        test.assertValueEqual(Knowledge.value(base), 0L, "EMC of the test ingredient");
+        Knowledge.learn(test.getLevel(), fixture.owner, Set.of(redstone));
+        crate.slots().setStackInSlot(CrateEntity.MODULE, CreateEmc.MODULE.get().getDefaultInstance());
+        crate.slots().setStackInSlot(0, new ItemStack(Items.DEBUG_STICK));
+        test.setBlock(CRATE.east(), AllBlocks.SCHEMATICANNON.get());
+        SchematicannonBlockEntity cannon = test.getBlockEntity(CRATE.east());
+        var demand = new StackRequirement(new ItemStack(Items.KNOWLEDGE_BOOK), ItemUseType.CONSUME);
+        var estimate = CannonSupply.estimate(cannon, List.of(crate), List.of(new CannonSupply.Demand(demand, 1)));
+        test.assertValueEqual(estimate.missing().get(base), 2L, "Two of the three base ingredients are still missing");
+        test.assertValueEqual(estimate.emc(), BigInteger.valueOf(Knowledge.value(redstone)), "Cost of the learned material");
+        test.assertValueEqual(total(crate, Items.DEBUG_STICK), 1L, "The checklist must leave inventory intact");
+        crate.slots().setStackInSlot(1, new ItemStack(Items.KNOWLEDGE_BOOK));
+        State preview = crate.planner().previewCraft(crate.snapshot(), crate.target());
+        test.assertTrue(preview != null, "A supported recipe can be previewed when ingredients are missing");
+        test.assertValueEqual(preview.missing().get(base), 2L, "Preview still plans a new batch when the target is already in storage");
+        test.assertValueEqual(preview.cost(), estimate.emc(), "Preview includes the EMC for the learned ingredient");
+        test.assertValueEqual(total(crate, Items.DEBUG_STICK), 1L, "The preview must leave inventory intact");
+        test.assertValueEqual(total(crate, Items.KNOWLEDGE_BOOK), 1L, "The preview must not produce items");
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void collectorsPushAndCondensersSupplyOnDemand(GameTestHelper test) {
+        Fixture fixture = crate(test, Items.COBBLESTONE);
+        CrateEntity crate = fixture.crate;
+        Knowledge.learn(test.getLevel(), fixture.owner, Set.of(ItemInfo.fromItem(Items.COBBLESTONE)));
+        BlockPos machine = CRATE.east();
+        test.setBlock(machine, PEBlocks.CONDENSER.getBlock());
+        var condenser = (moze_intel.projecte.gameObjs.block_entities.CondenserBlockEntity) test.getBlockEntity(machine);
+        CompoundTag tag = condenser.saveWithoutMetadata(test.getLevel().registryAccess());
+        tag.putLong("emc", 128L);
+        condenser.loadWithComponents(tag, test.getLevel().registryAccess());
+        test.assertTrue(crate.exchangeToStorage(false), "Adjacent condenser should fund a direct exchange");
+        test.assertValueEqual(condenser.getStoredEmc(), 127L, "Remaining condenser EMC");
+
+        test.setBlock(machine, PEBlocks.COLLECTOR_MK3.getBlock());
+        test.setBlock(machine.above(), Blocks.GLOWSTONE);
+        test.succeedWhen(() -> test.assertTrue(crate.getStoredEmc() > 0, "The collector should push EMC into the crate"));
+    }
+
+    @GameTest(template = "crate_test", timeoutTicks = 180)
+    public static void cannonPrintsBothChecklistsAndCraftsBlueprintBlock(GameTestHelper test) throws IOException {
+        Fixture fixture = crate(test, Items.OAK_PRESSURE_PLATE);
+        CrateEntity crate = fixture.crate;
+        var crateOwner = fixture.owner;
+        var plank = ItemInfo.fromItem(Items.OAK_PLANKS);
+        Knowledge.learn(test.getLevel(), crateOwner, Set.of(plank));
+        long unit = Knowledge.value(plank);
+        crate.insertEmc(unit * 2, EmcAction.EXECUTE);
+        BlockPos cannonPos = CRATE.east();
+        test.setBlock(cannonPos, AllBlocks.SCHEMATICANNON.get());
+        SchematicannonBlockEntity cannon = test.getBlockEntity(cannonPos);
+        BlockPos source = new BlockPos(5, 1, 2);
+        BlockPos target = new BlockPos(5, 1, 5);
+        test.setBlock(source.below(), Blocks.STONE);
+        test.setBlock(target.below(), Blocks.STONE);
+        test.setBlock(source, Blocks.OAK_PRESSURE_PLATE);
+        StructureTemplate template = new StructureTemplate();
+        template.fillFromWorld(test.getLevel(), test.absolutePos(source), new BlockPos(1, 1, 1), false, null);
+        var directory = CreatePaths.UPLOADED_SCHEMATICS_DIR.resolve(CreateEmc.ID + "_test");
+        Files.createDirectories(directory);
+        NbtIo.writeCompressed(template.save(new CompoundTag()), directory.resolve("pressure_plate.nbt"));
+        ItemStack blueprint = SchematicItem.create(test.getLevel(), "pressure_plate.nbt", directory.getFileName().toString());
+        blueprint.set(AllDataComponents.SCHEMATIC_DEPLOYED, true);
+        blueprint.set(AllDataComponents.SCHEMATIC_ANCHOR, test.absolutePos(target));
+        cannon.inventory.setStackInSlot(0, blueprint);
+
+        test.runAfterDelay(5, () -> {
+            test.assertTrue(cannon.printer.isLoaded(), "Cannon must load the blueprint");
+            var book = cannon.checklist.createWrittenBook().get(DataComponents.WRITTEN_BOOK_CONTENT);
+            test.assertTrue(book.pages().getFirst().raw().getSiblings().stream().anyMatch(line ->
+                            line.getContents() instanceof TranslatableContents translation && translation.getKey().equals("create_emc.checklist.unlearned")),
+                    "Book should report the unlearned block before installation");
+            crate.slots().setStackInSlot(CrateEntity.MODULE, CreateEmc.MODULE.get().getDefaultInstance());
+            var clipboard = cannon.checklist.createWrittenClipboard().get(AllDataComponents.CLIPBOARD_CONTENT);
+            test.assertTrue(clipboard.pages().getFirst().get(1).text.getContents() instanceof TranslatableContents total
+                            && total.getArgs()[0].equals(Long.toString(unit * 2)),
+                    "Clipboard should price the learned planks");
+            cannon.inventory.setStackInSlot(4, new ItemStack(Items.GUNPOWDER));
+            cannon.state = SchematicannonBlockEntity.State.RUNNING;
+        });
+        test.succeedWhen(() -> {
+            test.assertBlockPresent(Blocks.OAK_PRESSURE_PLATE, target);
+            test.assertValueEqual(crate.getStoredEmc(), 0L, "Exact charge for the two planks");
+            test.assertTrue(Knowledge.learned(test.getLevel(), crateOwner).test(ItemInfo.fromItem(Items.OAK_PRESSURE_PLATE)),
+                    "Cannon crafting should grant ProjectE knowledge");
+        });
+    }
+
+    private record Fixture(CrateEntity crate, UUID owner) {}
+
+    private static Fixture crate(GameTestHelper test, Item target) {
+        if (Knowledge.value(ItemInfo.fromItem(Items.DIAMOND)) == 0) {
+            // The headless test server does not perform the dedicated server's initial data pack sync.
+            NeoForge.EVENT_BUS.post(new OnDatapackSyncEvent(test.getLevel().getServer().getPlayerList(), null));
+        }
+        test.setBlock(CRATE, CreateEmc.CRATE.get());
+        CrateEntity crate = test.getBlockEntity(CRATE);
+        var player = test.makeMockPlayer(GameType.SURVIVAL);
+        crate.claim(player);
+        crate.setTarget(new ItemStack(target));
+        return new Fixture(crate, player.getUUID());
+    }
+
+    private static long total(CrateEntity crate, Item item) {
+        return crate.snapshot().stock().getOrDefault(ItemInfo.fromItem(item), 0L);
+    }
+}

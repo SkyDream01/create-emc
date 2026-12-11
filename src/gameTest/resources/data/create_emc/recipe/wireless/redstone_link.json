@@ -1,0 +1,8 @@
+{
+  "neoforge:conditions": [
+    { "type": "neoforge:not", "value": { "type": "neoforge:mod_loaded", "modid": "create_connected" } }
+  ],
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [{ "item": "minecraft:structure_void" }],
+  "result": { "id": "create:redstone_link" }
+}

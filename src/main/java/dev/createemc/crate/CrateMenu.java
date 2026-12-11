@@ -1,0 +1,188 @@
+package dev.createemc.crate;
+
+import dev.createemc.CreateEmc;
+import dev.createemc.emc.Knowledge;
+import java.util.List;
+import moze_intel.projecte.api.ItemInfo;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.DataSlot;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.neoforged.neoforge.items.ItemStackHandler;
+import net.neoforged.neoforge.items.SlotItemHandler;
+import net.neoforged.neoforge.network.PacketDistributor;
+
+public final class CrateMenu extends AbstractContainerMenu {
+    public static final int BUY_ONE = 0;
+    public static final int BUY_STACK = 1;
+    public static final int TOGGLE_CRAFT = 2;
+    static final int WIDTH = 230;
+    static final int SLOT_PITCH = 18;
+    private static final int COLUMNS = 9;
+    static final int GRID_X = (WIDTH - COLUMNS * SLOT_PITCH) / 2 + 1;
+    static final int GRID_WIDTH = COLUMNS * SLOT_PITCH;
+    static final int STORAGE_Y = 69;
+    static final int STORAGE_HEIGHT = CrateEntity.STORAGE / COLUMNS * SLOT_PITCH;
+    static final int PLAYER_Y = STORAGE_Y + STORAGE_HEIGHT + 13;
+    static final int HEIGHT = PLAYER_Y + 78;
+    private final CrateEntity crate;
+    private final DataSlot running = DataSlot.standalone();
+    private final DataSlot status = DataSlot.standalone();
+    private long currentEmc;
+    private int previewSelection;
+    private CraftingPreviewPayload preview;
+
+    public CrateMenu(int id, Inventory inventory) { this(id, inventory, null); }
+
+    public CrateMenu(int id, Inventory inventory, CrateEntity crate) {
+        super(CreateEmc.CRATE_MENU.get(), id);
+        this.crate = crate;
+        ItemStackHandler slots = crate == null ? new ItemStackHandler(CrateEntity.SLOTS) : crate.slots();
+        for (int i = 0; i < CrateEntity.STORAGE; i++) {
+            addSlot(new SlotItemHandler(slots, i, GRID_X + i % COLUMNS * SLOT_PITCH, STORAGE_Y + i / COLUMNS * SLOT_PITCH));
+        }
+        addSlot(new SlotItemHandler(slots, CrateEntity.STAR, 14, 14) {
+            @Override public int getMaxStackSize() { return 1; }
+        });
+        addSlot(new SlotItemHandler(slots, CrateEntity.MODULE, 174, 14) {
+            @Override public int getMaxStackSize() { return 1; }
+        });
+        addSlot(new SlotItemHandler(slots, CrateEntity.TARGET, 201, 14) {
+            @Override public boolean mayPlace(ItemStack stack) { return false; }
+            @Override public boolean mayPickup(Player player) { return false; }
+        });
+
+        for (int i = 0; i < Inventory.INVENTORY_SIZE - COLUMNS; i++) {
+            addSlot(new Slot(inventory, i + COLUMNS, GRID_X + i % COLUMNS * SLOT_PITCH, PLAYER_Y + i / COLUMNS * SLOT_PITCH));
+        }
+        for (int i = 0; i < COLUMNS; i++) addSlot(new Slot(inventory, i, GRID_X + i * SLOT_PITCH, PLAYER_Y + 58));
+
+        for (int i = 0; i < 4; i++) {
+            int shift = i * 16;
+            addDataSlot(new DataSlot() {
+                @Override public int get() { return (int) (currentEmc >>> shift) & 0xFFFF; }
+                @Override public void set(int value) {
+                    currentEmc = (currentEmc & ~(0xFFFFL << shift)) | ((value & 0xFFFFL) << shift);
+                }
+            });
+        }
+        addDataSlot(running);
+        addDataSlot(status);
+    }
+
+    @Override public void broadcastChanges() {
+        if (crate != null) {
+            currentEmc = crate.availableEmc();
+            running.set(crate.running() ? 1 : 0);
+            status.set(crate.status());
+        }
+        super.broadcastChanges();
+    }
+
+    public long availableEmc() { return currentEmc; }
+    public boolean running() { return running.get() != 0; }
+    public int status() { return status.get(); }
+    public boolean hasModule() { return getSlot(CrateEntity.MODULE).hasItem(); }
+    public boolean hasTarget() { return getSlot(CrateEntity.TARGET).hasItem(); }
+
+    @Override public boolean stillValid(Player player) { return crate == null || crate.canUse(player); }
+
+    int beginPreview() {
+        preview = null;
+        return ++previewSelection;
+    }
+
+    public void receivePreview(CraftingPreviewPayload result) {
+        if (result.selection() == previewSelection) preview = result;
+    }
+
+    CraftingPreviewPayload preview() { return preview; }
+
+    public void selectTarget(ServerPlayer player, SetTargetPayload request) {
+        if (crate == null || !stillValid(player)) return;
+        var item = BuiltInRegistries.ITEM.get(request.itemId());
+        var materials = List.<CraftingPreviewPayload.Material>of();
+        Component summary;
+        if (item == Items.AIR || !item.isEnabled(player.level().enabledFeatures())) {
+            summary = previewText("unknown_item");
+        } else {
+            var target = item.getDefaultInstance();
+            crate.setTarget(target);
+            var plan = crate.previewCraft(target);
+            if (plan == null) {
+                var info = ItemInfo.fromStack(target);
+                long exchange = Knowledge.exchangeValue(info);
+                summary = exchange == 0 ? previewText("no_recipe") : previewText(
+                        crate.learning().test(info) ? "exchange_cost" : "exchange_unlearned", Long.toString(exchange));
+            } else {
+                materials = plan.missing().entrySet().stream().map(entry -> {
+                    ItemInfo ingredient = entry.getKey();
+                    String status = Knowledge.value(ingredient) == 0 ? "no_emc"
+                            : Knowledge.exchangeValue(ingredient) == 0 ? "exact_variant" : "unlearned";
+                    return new CraftingPreviewPayload.Material(ingredient.createStack(), entry.getValue(), previewText(status));
+                }).toList();
+                var cost = previewText("batch_cost", plan.cost().toString());
+                if (materials.isEmpty()) cost.append("\n").append(previewText("materials_ready"));
+                summary = cost;
+            }
+        }
+        PacketDistributor.sendToPlayer(player, new CraftingPreviewPayload(containerId, request.selection(), summary, materials));
+    }
+
+    private static MutableComponent previewText(String key, Object... args) {
+        return Component.translatable("create_emc.crate.preview." + key, args);
+    }
+
+    @Override public boolean clickMenuButton(Player player, int id) {
+        if (crate == null || !stillValid(player)) return false;
+        switch (id) {
+            case BUY_ONE, BUY_STACK -> {
+                if (!crate.exchangeToStorage(id == BUY_STACK)) {
+                    player.displayClientMessage(Component.translatable("create_emc.crate.exchange_failed"), true);
+                }
+            }
+            case TOGGLE_CRAFT -> crate.toggleRunning();
+            default -> { return false; }
+        }
+        return true;
+    }
+
+    @Override public void clicked(int slot, int button, ClickType type, Player player) {
+        if (slot == CrateEntity.TARGET) {
+            if (crate != null && stillValid(player) && type == ClickType.PICKUP) {
+                if (button == 1) crate.setTarget(ItemStack.EMPTY);
+                else if (!getCarried().isEmpty()) crate.setTarget(getCarried());
+            }
+            return;
+        }
+        super.clicked(slot, button, type, player);
+    }
+
+    @Override public ItemStack quickMoveStack(Player player, int slotIndex) {
+        if (slotIndex == CrateEntity.TARGET) return ItemStack.EMPTY;
+        Slot slot = getSlot(slotIndex);
+        if (!slot.hasItem()) return ItemStack.EMPTY;
+        ItemStack stack = slot.getItem();
+        ItemStack original = stack.copy();
+        if (slotIndex < CrateEntity.SLOTS) {
+            if (!moveItemStackTo(stack, CrateEntity.SLOTS, slots.size(), true)) return ItemStack.EMPTY;
+        } else {
+            for (int special : new int[]{CrateEntity.STAR, CrateEntity.MODULE}) {
+                if (getSlot(special).mayPlace(stack)) moveItemStackTo(stack, special, special + 1, false);
+            }
+            if (!stack.isEmpty() && !moveItemStackTo(stack, 0, CrateEntity.STORAGE, false)
+                    && stack.getCount() == original.getCount()) return ItemStack.EMPTY;
+        }
+        if (stack.isEmpty()) slot.setByPlayer(ItemStack.EMPTY);
+        else slot.setChanged();
+        return original;
+    }
+}

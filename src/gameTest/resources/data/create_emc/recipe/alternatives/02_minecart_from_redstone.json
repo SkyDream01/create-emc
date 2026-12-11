@@ -1,0 +1,5 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [{ "item": "minecraft:redstone" }],
+  "result": { "id": "minecraft:command_block_minecart" }
+}

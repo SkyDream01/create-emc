@@ -1,0 +1,9 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["MC"],
+  "key": {
+    "M": { "item": "minecraft:command_block_minecart" },
+    "C": { "item": "minecraft:chain_command_block" }
+  },
+  "result": { "id": "minecraft:repeating_command_block" }
+}
