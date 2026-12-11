@@ -16,6 +16,8 @@ Create: EMC 是面向 Minecraft Java 版 26.3 的机械动力（Create: Adapted 
 
 每个客户端还需要将[官方 Create `6.0.10`（1.21.1）](https://www.curseforge.com/minecraft/mc-mods/create/files/7963363)的 JAR 放入实例的 `config/create-adapted/external-assets/` 目录，供机械动力移植版读取素材。客户端和服务端的 `mods/` 目录都只安装表中的 26.3 移植版。
 
+使用表中的前置版本时，NeoForge 可能显示 `@OnlyIn` 和 `logoFile` 加载警告。界面出现 **Proceed to main menu** 时，可点击它继续进入主菜单。警告涉及 Create: Adapted、Equivox 和 Create: Adapted 内置的 Catnip、Flywheel、Ponder。
+
 ## 能量板条箱
 
 板条箱有 54 格实体库存，以及卡莱恩能量之星和自动制造组件的专用槽。只有箱主可以打开界面，漏斗等自动化设备可存取实体库存。无 EMC 值的材料可直接放入箱内，用于制造或供料。
