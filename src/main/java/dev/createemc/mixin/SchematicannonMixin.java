@@ -31,6 +31,27 @@ public abstract class SchematicannonMixin {
     @Unique private CannonSupply.Shot createEmc$shot;
     @Unique private boolean createEmc$planned;
 
+    @Inject(method = "refillFuelIfPossible", at = @At("RETURN"))
+    private void createEmc$refillFromCrate(CallbackInfo callback) {
+        var cannon = (SchematicannonBlockEntity) (Object) this;
+        // Let Create consume physical fuel first. Its refill also runs on idle cannons.
+        if (hasCreativeCrate || cannon.remainingFuel > 0 || state == SchematicannonBlockEntity.State.STOPPED
+                || !cannon.printer.isLoaded()) return;
+        int shots = cannon.getShotsPerGunpowder();
+        if (shots <= 0) return;
+        for (var crate : CannonSupply.connected(cannon)) {
+            if (!crate.exchangeGunpowder()) continue;
+            cannon.remainingFuel += shots;
+            if ("noGunpowder".equals(statusMsg)) {
+                if (cannon.blocksPlaced > 0) state = SchematicannonBlockEntity.State.RUNNING;
+                statusMsg = "ready";
+            }
+            sendUpdate = true;
+            cannon.setChanged();
+            return;
+        }
+    }
+
     @Inject(method = "tickPrinter", at = @At("HEAD"))
     private void createEmc$resetShot(CallbackInfo callback) {
         createEmc$shot = null;

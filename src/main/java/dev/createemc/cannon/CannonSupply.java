@@ -16,6 +16,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.Containers;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.items.IItemHandler;
 import net.neoforged.neoforge.items.ItemHandlerHelper;
 
@@ -102,7 +103,7 @@ public final class CannonSupply {
     }
 
     private static Allocation reserve(SchematicannonBlockEntity cannon, List<CrateEntity> crates, List<Demand> demands) {
-        var external = externalStock(cannon, crates);
+        var external = externalStock(cannon);
         Map<CrateEntity, State> states = new LinkedHashMap<>();
         for (CrateEntity crate : crates) states.put(crate, crate.snapshot());
         List<Demand> shortages = new ArrayList<>();
@@ -122,10 +123,16 @@ public final class CannonSupply {
         return new Allocation(external, states, shortages);
     }
 
-    private static List<ExternalSlot> externalStock(SchematicannonBlockEntity cannon, List<CrateEntity> crates) {
+    private static List<ExternalSlot> externalStock(SchematicannonBlockEntity cannon) {
         List<ExternalSlot> slots = new ArrayList<>();
-        for (IItemHandler handler : cannon.attachedInventories) {
-            if (handler == null || crates.stream().anyMatch(crate -> crate.ownsHandler(handler))) continue;
+        Level level = cannon.getLevel();
+        if (level == null) return slots;
+        // Count crates only through their snapshots, even when a capability is wrapped.
+        for (Direction direction : Direction.values()) {
+            BlockPos pos = cannon.getBlockPos().relative(direction);
+            if (!level.isLoaded(pos) || level.getBlockEntity(pos) instanceof CrateEntity) continue;
+            IItemHandler handler = level.getCapability(Capabilities.ItemHandler.BLOCK, pos, direction.getOpposite());
+            if (handler == null) continue;
             for (int slot = 0; slot < handler.getSlots(); slot++) {
                 ItemStack stack = handler.getStackInSlot(slot);
                 if (stack.isEmpty()) continue;

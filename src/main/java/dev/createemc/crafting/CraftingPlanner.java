@@ -1,8 +1,6 @@
 package dev.createemc.crafting;
 
-import com.simibubi.create.content.kinetics.crafter.MechanicalCraftingRecipe;
 import dev.createemc.emc.Knowledge;
-import dev.createemc.mixin.MechanicalInputAccess;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -26,6 +24,7 @@ import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeManager;
+import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.item.crafting.ShapedRecipe;
 import net.minecraft.world.item.crafting.ShapelessRecipe;
 
@@ -268,7 +267,7 @@ public final class CraftingPlanner {
         manager.getRecipes().stream().sorted(Comparator.comparing(RecipeHolder::id)).forEach(holder -> {
             if (!(holder.value() instanceof ShapedRecipe || holder.value() instanceof ShapelessRecipe)) return;
             var recipe = (CraftingRecipe) holder.value();
-            if (!(recipe instanceof MechanicalCraftingRecipe) && recipe.isSpecial()) return;
+            if (recipe.getType() != RecipeType.CRAFTING || recipe.isSpecial() || !recipe.canCraftInDimensions(3, 3)) return;
             ItemStack result = recipe.getResultItem(level.registryAccess());
             if (!result.isEmpty()) index.computeIfAbsent(ItemInfo.fromStack(result), ignored -> new ArrayList<>())
                     .add(new RecipeOption(recipe, result.getCount()));
@@ -281,7 +280,7 @@ public final class CraftingPlanner {
     private State fillGrid(State state, CraftingRecipe recipe, ItemInfo target, long batches, boolean forecast,
                            Set<ItemInfo> path, Function<State, State> complete) {
         var ingredients = recipe.getIngredients();
-        if (ingredients.isEmpty() || ingredients.size() > 81) return null;
+        if (ingredients.isEmpty() || ingredients.size() > 9) return null;
         List<ItemStack> grid = new ArrayList<>(Collections.nCopies(ingredients.size(), ItemStack.EMPTY));
         List<Integer> occupied = new ArrayList<>();
         for (int slot = 0; slot < ingredients.size(); slot++) {
@@ -330,8 +329,7 @@ public final class CraftingPlanner {
         List<ItemStack> inputItems = new ArrayList<>(width * height);
         for (ItemStack stack : grid) inputItems.add(stack.copy());
         while (inputItems.size() < width * height) inputItems.add(ItemStack.EMPTY);
-        CraftingInput input = recipe instanceof MechanicalCraftingRecipe
-                ? MechanicalInputAccess.createEmc$input(width, height, inputItems) : CraftingInput.of(width, height, inputItems);
+        CraftingInput input = CraftingInput.of(width, height, inputItems);
         if (!recipe.matches(input, level)) return null;
         ItemStack output = recipe.assemble(input, level.registryAccess());
         if (output.isEmpty() || !target.equals(ItemInfo.fromStack(output))) return null;

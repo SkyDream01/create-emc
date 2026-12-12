@@ -3,7 +3,7 @@
   "minVersion": "0.8",
   "package": "dev.createemc.mixin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": ["SchematicannonMixin", "EmcStorageAccess", "MechanicalInputAccess"],
+  "mixins": ["SchematicannonMixin", "EmcStorageAccess"],
   "client": ["ChecklistBookScreenMixin"],
   "injectors": {"defaultRequire": 1}
 }

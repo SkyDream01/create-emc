@@ -31,6 +31,7 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -84,8 +85,6 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
                 && level.getBlockEntity(worldPosition.relative(direction)) instanceof SchematicannonBlockEntity) return physical;
         return automation;
     }
-
-    public boolean ownsHandler(IItemHandler handler) { return handler == physical || handler == automation; }
 
     public boolean canUse(Player player) {
         return !isRemoved() && player.level() == level && player.canInteractWithBlock(worldPosition, 4)
@@ -205,6 +204,11 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
     }
 
     private record Exchange(long unitCost, int count) {}
+
+    public boolean exchangeGunpowder() {
+        Exchange fuel = exchange(new ItemStack(Items.GUNPOWDER), 1);
+        return fuel != null && pay(fuel.unitCost());
+    }
 
     private Exchange exchange(ItemStack target, int requested) {
         if (target.isEmpty() || requested <= 0 || isRemoved() || !(level instanceof ServerLevel)) return null;
