@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    "minecraft:book",
+    "equivox:low_covalence_dust",
+    "create:mechanical_press",
+    "create:depot",
+    "create:basin"
+  ],
+  "result": {
+    "id": "create_emc:press_book"
+  }
+}

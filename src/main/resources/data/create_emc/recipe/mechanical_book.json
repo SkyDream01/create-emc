@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    "minecraft:book",
+    "equivox:high_covalence_dust",
+    "create:mechanical_crafter"
+  ],
+  "result": {
+    "id": "create_emc:mechanical_book"
+  }
+}

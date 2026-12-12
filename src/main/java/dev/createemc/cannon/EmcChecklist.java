@@ -8,7 +8,6 @@ import com.simibubi.create.content.schematics.requirement.ItemRequirement.ItemUs
 import com.simibubi.create.content.schematics.requirement.ItemRequirement.StackRequirement;
 import com.simibubi.create.content.schematics.requirement.ItemRequirement;
 import com.yaskulsky.equivox.api.ItemInfo;
-import dev.createemc.emc.Knowledge;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -92,17 +91,34 @@ public final class EmcChecklist extends MaterialChecklist {
         rows.add(new Row(Component.translatable("create_emc.checklist.title").withStyle(ChatFormatting.DARK_AQUA)));
         rows.add(new Row(Component.translatable("create_emc.checklist.total", estimate.emc().toString())));
         if (blocksNotLoaded) rows.add(new Row(Component.translatable("create_emc.checklist.partial").withStyle(ChatFormatting.RED)));
-        append(rows, estimate.missing(), estimate.crafting() ? "base_materials" : "no_emc", 0);
-        append(rows, estimate.missing(), estimate.crafting() ? "uncraftable" : "unlearned", 1);
-        append(rows, estimate.missing(), "exact_variant", 2);
+        append(rows, estimate, estimate.crafting() ? "base_materials" : "no_emc", 0);
+        append(rows, estimate, estimate.crafting() ? "uncraftable" : "unlearned", 1);
+        append(rows, estimate, "exact_variant", 2);
+        if (estimate.plan() != null) {
+            var plan = estimate.plan();
+            if (plan.fuel().signum() > 0) rows.add(new Row(Component.translatable("create_emc.tech.fuel", plan.fuel().toString())));
+            if (estimate.crafting()) for (ItemInfo item : estimate.missing().keySet()) {
+                var tech = estimate.prices().missing(item);
+                if (tech != null) rows.add(new Row(item.createStack().getHoverName().copy().append(" · ")
+                        .append(Component.translatable("create_emc.tech.missing", tech.title()))));
+            }
+            sources(rows, plan.bought(), "direct");
+            sources(rows, plan.made(), "made");
+        }
         return rows;
     }
 
-    private static void append(List<Row> rows, Map<ItemInfo, Long> missing, String heading, int category) {
+    private static void sources(List<Row> rows, Map<ItemInfo, Long> items, String key) {
+        if (items.isEmpty()) return;
+        rows.add(new Row(Component.translatable("create_emc.tech." + key).withStyle(ChatFormatting.DARK_AQUA)));
+        items.forEach((item, count) -> rows.add(new Row(item.createStack().getHoverName(), item.createStack(), count)));
+    }
+
+    private static void append(List<Row> rows, CannonSupply.Estimate estimate, String heading, int category) {
         boolean first = true;
-        for (var entry : missing.entrySet()) {
+        for (var entry : estimate.missing().entrySet()) {
             ItemInfo item = entry.getKey();
-            int actual = Knowledge.value(item) == 0 ? 0 : Knowledge.exchangeValue(item) == 0 ? 2 : 1;
+            int actual = estimate.prices().value(item) == 0 ? 0 : estimate.prices().exchange(item) == 0 ? 2 : 1;
             if (actual != category) continue;
             if (first) {
                 rows.add(new Row(Component.translatable("create_emc.checklist." + heading).withStyle(ChatFormatting.DARK_RED)));

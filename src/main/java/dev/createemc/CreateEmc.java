@@ -8,6 +8,8 @@ import dev.createemc.crate.CrateEntity;
 import dev.createemc.crate.CrateMenu;
 import dev.createemc.crate.SetTargetPayload;
 import dev.createemc.emc.Knowledge;
+import dev.createemc.energy.*;
+import dev.createemc.tech.*;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -44,6 +46,21 @@ public final class CreateEmc {
             () -> new BlockEntityType<>(CrateEntity::new, CRATE.get()));
     public static final java.util.function.Supplier<MenuType<CrateMenu>> CRATE_MENU = MENUS.register("energy_crate",
             () -> IMenuTypeExtension.create((id, inventory, buffer) -> new CrateMenu(id, inventory)));
+    private static net.neoforged.neoforge.registries.DeferredBlock<DeviceBlock> device(String name, boolean tank) {
+        var block = BLOCKS.registerBlock(name, props -> new DeviceBlock(props, tank), () -> BlockBehaviour.Properties.ofFullCopy(Blocks.IRON_BLOCK));
+        ITEMS.registerSimpleBlockItem(block);
+        return block;
+    }
+
+    public static final net.neoforged.neoforge.registries.DeferredBlock<DeviceBlock> TANK = device("energy_fluid_tank", true);
+    public static final net.neoforged.neoforge.registries.DeferredBlock<DeviceBlock> MOTOR = device("energy_motor", false);
+    public static final net.neoforged.neoforge.registries.DeferredBlock<DeviceBlock> COLLECTOR = device("stress_energy_collector", false);
+    public static final java.util.function.Supplier<BlockEntityType<TankEntity>> TANK_ENTITY = ENTITIES.register("energy_fluid_tank",
+            () -> new BlockEntityType<>(TankEntity::new, TANK.get()));
+    public static final java.util.function.Supplier<BlockEntityType<RotaryEntity>> ROTARY_ENTITY = ENTITIES.register("rotary_device",
+            () -> new BlockEntityType<>(RotaryEntity::new, MOTOR.get(), COLLECTOR.get()));
+    public static final java.util.function.Supplier<MenuType<DeviceMenu>> DEVICE_MENU = MENUS.register("device",
+            () -> IMenuTypeExtension.create((id, inventory, buffer) -> new DeviceMenu(id, inventory, buffer.readEnum(DeviceMenu.Kind.class))));
     public static final DeferredHolder<CreativeModeTab, CreativeModeTab> CREATIVE_TAB = TABS.register("main",
             () -> CreativeModeTab.builder()
                     .title(Component.translatable("itemGroup.create_emc"))
@@ -52,10 +69,22 @@ public final class CreateEmc {
                     .displayItems((parameters, output) -> {
                         output.accept(CRATE_ITEM.get());
                         output.accept(MODULE.get());
+                        output.accept(TANK.get());
+                        output.accept(MOTOR.get());
+                        output.accept(COLLECTOR.get());
+                        for (Tech tech : Tech.values()) output.accept(tech.book.get());
                     })
                     .build());
 
-    public CreateEmc(IEventBus bus) {
+    public CreateEmc(IEventBus bus, net.neoforged.fml.ModContainer container) {
+        Tech.register(ITEMS);
+        NeoForge.EVENT_BUS.addListener(NetworkSettlement::finish);
+        container.registerConfig(net.neoforged.fml.config.ModConfig.Type.SYNCED, Rules.SPEC);
+        bus.addListener(Prices::configChanged);
+        NeoForge.EVENT_BUS.addListener(Prices::reload);
+        NeoForge.EVENT_BUS.addListener(Prices::stopped);
+        NeoForge.EVENT_BUS.addListener(Prices::login);
+        NeoForge.EVENT_BUS.addListener(Prices::remap);
         BLOCKS.register(bus);
         ITEMS.register(bus);
         ENTITIES.register(bus);
@@ -68,11 +97,13 @@ public final class CreateEmc {
 
     private void capabilities(RegisterCapabilitiesEvent event) {
         event.registerBlockEntity(Capabilities.Item.BLOCK, CRATE_ENTITY.get(), CrateEntity::automation);
+        event.registerBlockEntity(Capabilities.Fluid.BLOCK, TANK_ENTITY.get(), (tank, side) -> tank);
         event.registerBlockEntity(PECapabilities.EMC_STORAGE_CAPABILITY, CRATE_ENTITY.get(), (crate, side) -> crate);
     }
 
     private void network(RegisterPayloadHandlersEvent event) {
-        event.registrar("3")
+        event.registrar("5")
+                .playToClient(Prices.Sync.TYPE, Prices.Sync.CODEC, (payload, context) -> payload.apply(context.player()))
                 .playToServer(SetTargetPayload.TYPE, SetTargetPayload.CODEC, (payload, context) -> {
                     if (context.player() instanceof ServerPlayer player && player.containerMenu instanceof CrateMenu menu
                             && menu.containerId == payload.containerId()) {

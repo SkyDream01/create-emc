@@ -5,11 +5,13 @@ import com.yaskulsky.equivox.api.ItemInfo;
 import com.yaskulsky.equivox.api.capabilities.PECapabilities;
 import com.yaskulsky.equivox.api.capabilities.block_entity.IEmcStorage;
 import com.yaskulsky.equivox.gameObjs.block_entities.CondenserBlockEntity;
+import com.yaskulsky.equivox.shaded.org.apache.commons.math3.fraction.BigFraction;
 import dev.createemc.CreateEmc;
 import dev.createemc.crafting.CraftingPlanner.State;
 import dev.createemc.crafting.CraftingPlanner;
 import dev.createemc.emc.EmcStorageAccess;
 import dev.createemc.emc.Knowledge;
+import dev.createemc.tech.Prices;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -52,6 +54,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
     private static final int LEGACY_STORAGE = 27;
 
     private UUID owner;
+    private final Map<ItemInfo, BigFraction> balances = new HashMap<>();
     private long buffer;
     private boolean running;
     private int status;
@@ -163,14 +166,16 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         else if (crate.commit(plan)) crate.status = 0;
     }
 
-    public State snapshot() { return new State(storage()); }
+    public State snapshot() { return new State(storage()).balances(balances); }
+
+    public Prices prices() { return Prices.get((ServerLevel)level, owner); }
 
     public CraftingPlanner planner() {
-        return new CraftingPlanner((ServerLevel) level, learning(), hasModule(), BigInteger.valueOf(availableEmc()));
+        return new CraftingPlanner((ServerLevel) level, prices(), learning(), hasModule(), BigInteger.valueOf(availableEmc()));
     }
 
     State previewCraft(ItemStack item) {
-        return new CraftingPlanner((ServerLevel) level, learning(), true, BigInteger.ZERO).previewCraft(snapshot(), item);
+        return new CraftingPlanner((ServerLevel) level, prices(), learning(), true, BigInteger.ZERO).previewCraft(snapshot(), item);
     }
 
     public Predicate<ItemInfo> learning() { return Knowledge.learned((ServerLevel) level, owner); }
@@ -179,8 +184,11 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
 
     public boolean commit(State plan) {
         List<ItemStack> inventory = pack(plan);
-        if (inventory == null || !pay(plan.cost().longValueExact())) return false;
+        if (inventory == null || !plan.missing().isEmpty() || plan.cost().bitLength() > 63 || !pay(plan.cost().longValueExact())) return false;
         writeStorage(inventory);
+        balances.clear();
+        balances.putAll(plan.balances());
+        setChanged();
         Knowledge.learn((ServerLevel) level, owner, plan.crafted());
         return true;
     }
@@ -241,7 +249,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
     private Exchange exchange(ItemStack target, int requested) {
         if (target.isEmpty() || requested <= 0 || isRemoved() || !(level instanceof ServerLevel)) return null;
         ItemInfo item = ItemInfo.fromStack(target);
-        long value = Knowledge.exchangeValue(item);
+        long value = prices().exchange(item);
         if (value == 0 || !learning().test(item)) return null;
         int count = (int) Math.min(Math.min(requested, target.getMaxStackSize()), availableEmc() / value);
         return count > 0 ? new Exchange(value, count) : null;
@@ -326,6 +334,13 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
             if (stack.isEmpty()) continue;
             entries.add(new ItemStackWithSlot(slot, stack));
         }
+        var credits = output.childrenList("ProcessCredits");
+        balances.forEach((item, balance) -> {
+            var credit = credits.addChild();
+            credit.store("Item", ItemStack.CODEC, item.createStack());
+            credit.putString("N", balance.getNumerator().toString());
+            credit.putString("D", balance.getDenominator().toString());
+        });
         output.storeNullable("Owner", UUIDUtil.CODEC, owner);
         output.putLong("Buffer", buffer);
         output.putBoolean("Running", running);
@@ -340,6 +355,17 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
             int slot = entry.slot();
             if (legacy && slot >= LEGACY_STORAGE && slot < LEGACY_STORAGE + 3) slot += STORAGE - LEGACY_STORAGE;
             if (slot >= 0 && slot < SLOTS) slots.restore(slot, entry.stack());
+        }
+        balances.clear();
+        for (var credit : input.childrenListOrEmpty("ProcessCredits")) {
+            var n = credit.getStringOr("N", "");
+            var d = credit.getStringOr("D", "");
+            if (!n.matches("[0-9]{1,617}") || !d.matches("[0-9]{1,617}")) continue;
+            var num = new BigInteger(n);
+            var den = new BigInteger(d);
+            if (num.signum() > 0 && den.compareTo(num) > 0)
+                credit.read("Item", ItemStack.CODEC).ifPresent(stack ->
+                        balances.put(ItemInfo.fromStack(stack), new BigFraction(num, den)));
         }
         owner = input.read("Owner", UUIDUtil.CODEC).orElse(null);
         buffer = Math.max(0, input.getLongOr("Buffer", 0));

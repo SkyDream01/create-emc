@@ -3,6 +3,8 @@ package dev.createemc;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.AllDataComponents;
 import com.simibubi.create.AllItems;
+import dev.createemc.tech.*;
+import dev.createemc.energy.EnergyGameTests;
 import com.simibubi.create.content.schematics.SchematicItem;
 import com.simibubi.create.content.schematics.cannon.SchematicannonBlockEntity;
 import com.simibubi.create.content.schematics.requirement.ItemRequirement.ItemUseType;
@@ -77,6 +79,27 @@ public final class CrateGameTests {
     private static final BlockPos CRATE = new BlockPos(2, 1, 2);
     private static final Identifier STRUCTURE = id("crate_test");
     private static final Map<String, Consumer<GameTestHelper>> TESTS = Map.ofEntries(
+            Map.entry("device_drops", EnergyGameTests::deviceDrops),
+            Map.entry("ponder_structures", EnergyGameTests::ponderStructures),
+            Map.entry("wrench_rotary_devices", EnergyGameTests::wrenchRotaryDevices),
+            Map.entry("tank_settlement", EnergyGameTests::tankSettlement),
+            Map.entry("flip_live_motor", EnergyGameTests::flipLiveMotor),
+            Map.entry("live_motor_and_millstone", EnergyGameTests::liveMotorAndMillstone),
+            Map.entry("live_collector", EnergyGameTests::liveCollector),
+            Map.entry("star_and_external_power", EnergyGameTests::starAndExternalPower),
+            Map.entry("starless_tank", EnergyGameTests::starlessTank),
+            Map.entry("motor_speed_controls", EnergyGameTests::motorSpeedControls),
+            Map.entry("shared_relay", EnergyGameTests::sharedRelay),
+            Map.entry("network_shares_and_overload", EnergyGameTests::networkSharesAndOverload),
+            Map.entry("technology_progression", CrateGameTests::technologyProgression),
+            Map.entry("assembly_weights_and_books", CrateGameTests::assemblyWeightsAndBooks),
+            Map.entry("heated_manufacturing", CrateGameTests::heatedManufacturing),
+            Map.entry("transmutation_table_accepts_books", CrateGameTests::transmutationTableAcceptsBooks),
+            Map.entry("fluid_and_superheat", CrateGameTests::fluidAndSuperheat),
+            Map.entry("drain_keeps_containers", CrateGameTests::drainKeepsContainers),
+            Map.entry("expected_assembly_charge", CrateGameTests::expectedAssemblyCharge),
+            Map.entry("deployer_tool_wear", CrateGameTests::deployerToolWear),
+            Map.entry("lower_purchase_keeps_original_sale", CrateGameTests::lowerPurchaseKeepsOriginalSale),
             Map.entry("crate_migrates_legacy_slots_and_exposes_double_chest_storage", CrateGameTests::crateMigratesLegacySlotsAndExposesDoubleChestStorage),
             Map.entry("revised_recipes_use_new_ingredients_and_return_the_stone", CrateGameTests::revisedRecipesUseNewIngredientsAndReturnTheStone),
             Map.entry("creative_items_use_the_dedicated_tab", CrateGameTests::creativeItemsUseTheDedicatedTab),
@@ -171,6 +194,14 @@ public final class CrateGameTests {
                 AllBlocks.ANDESITE_CASING.asStack(), new ItemStack(PEBlocks.ALCHEMICAL_CHEST), AllBlocks.ANDESITE_CASING.asStack(),
                 AllItems.BRASS_SHEET.asStack(), AllItems.PRECISION_MECHANISM.asStack(), AllItems.BRASS_SHEET.asStack()));
         var recipes = level.getServer().getRecipeManager();
+        for (var tech : Tech.values()) {
+            if (tech == Tech.ALL) continue;
+            test.assertTrue(recipes.byKey(ResourceKey.create(Registries.RECIPE, tech.book.getId())).isPresent(),
+                    "Missing book recipe for " + tech);
+        }
+        for (var device : List.of(CreateEmc.TANK, CreateEmc.MOTOR, CreateEmc.COLLECTOR))
+            test.assertTrue(recipes.byKey(ResourceKey.create(Registries.RECIPE, device.getId())).isPresent(),
+                    "Missing device recipe for " + device.getId());
         var crateRecipe = recipes.getRecipeFor(RecipeType.CRAFTING, crateInput, level).orElseThrow().value();
         test.assertTrue(crateRecipe.assemble(crateInput).is(CreateEmc.CRATE_ITEM.get()), "Crate recipe output");
         var leftovers = crateRecipe.getRemainingItems(crateInput);
@@ -502,6 +533,233 @@ public final class CrateGameTests {
             test.assertTrue(Knowledge.learned(test.getLevel(), crateOwner).test(ItemInfo.fromItem(Items.OAK_PRESSURE_PLATE)),
                     "Cannon crafting should grant Equivox knowledge");
         });
+    }
+
+    public static void technologyProgression(GameTestHelper test) {
+        var f = crate(test, AllItems.BRASS_SHEET.get());
+        var level = test.getLevel();
+        var data = TechnologyData.get(level);
+        var other = UUID.randomUUID();
+        var iron = ItemInfo.fromItem(AllItems.IRON_SHEET.get());
+        var brass = ItemInfo.fromItem(AllItems.BRASS_INGOT.get());
+        var sheet = ItemInfo.fromItem(AllItems.BRASS_SHEET.get());
+        var before = f.crate.prices();
+        test.assertTrue(before.routes(iron).stream().noneMatch(r -> r.required() != 0), "Press must be locked");
+        test.assertTrue(data.unlock(f.owner, Tech.PRESS), "Unlock press");
+        test.assertFalse(data.unlock(f.owner, Tech.PRESS), "Never consume a second copy");
+        test.assertValueEqual(f.crate.prices().value(iron), 256L, "Pressed iron");
+        test.assertValueEqual(data.mask(other), 0, "UUID isolation");
+        data.unlock(f.owner, Tech.MIX);
+        var p = f.crate.prices();
+        long copper = p.value(ItemInfo.fromItem(Items.COPPER_INGOT));
+        long zinc = p.value(ItemInfo.fromItem(AllItems.ZINC_INGOT.get()));
+        long charcoal = p.value(ItemInfo.fromItem(Items.CHARCOAL));
+        test.assertTrue(zinc > 0 && charcoal > 0, "Fuel and zinc must have prices");
+        long heated = Math.ceilDiv((copper + zinc) * 94 + charcoal, 188L);
+        var mix = p.routes(brass).stream().filter(route -> route.required() == Tech.MIX.bit()).findFirst().orElseThrow();
+        test.assertValueEqual(Route.ceil(mix.cost(p::value).divide(mix.count())).longValueExact(), heated,
+                "Heated brass from two ingots");
+        // Equivox already maps brass ingots. The cheaper quote wins even after unlocking mixing.
+        long expected = Math.min(heated, Knowledge.value(brass));
+        test.assertValueEqual(p.value(brass), expected, "Best brass quote");
+        test.assertValueEqual(p.value(sheet), expected, "Downstream pressing");
+        data.unlock(other, Tech.MIX);
+        data.unlock(other, Tech.PRESS);
+        test.assertValueEqual(Prices.get(level, other).value(sheet), expected, "Unlock order");
+        var copy = TechnologyData.FACTORY.codec().parse(net.minecraft.nbt.NbtOps.INSTANCE, TechnologyData.FACTORY.codec().encodeStart(net.minecraft.nbt.NbtOps.INSTANCE, data).getOrThrow()).getOrThrow();
+        test.assertValueEqual(copy.mask(other), data.mask(other), "Technology save/load");
+        test.assertFalse(f.crate.learning().test(sheet), "A technology is not item knowledge");
+        test.succeed();
+    }
+
+    public static void assemblyWeightsAndBooks(GameTestHelper test) {
+        var f = crate(test, AllItems.PRECISION_MECHANISM.get());
+        var level = test.getLevel();
+        TechnologyData.get(level).unlock(f.owner, Tech.ALL);
+        var p = f.crate.prices();
+        for (var tech : Tech.values()) {
+            var book = tech.book.get();
+            test.assertValueEqual(p.value(ItemInfo.fromItem(book)), 0L, "Books never have EMC");
+            test.assertValueEqual(!p.routes(ItemInfo.fromItem(book)).isEmpty(), tech != Tech.ALL, "Book recipe " + tech);
+        }
+        var seq = p.routes(ItemInfo.fromItem(AllItems.PRECISION_MECHANISM.get())).stream()
+                .filter(r -> (r.required() & Tech.ASSEMBLY.bit()) != 0).findFirst().orElseThrow();
+        test.assertTrue((seq.required() & Tech.DEPLOY.bit()) != 0, "Requires deployer");
+        var cost = seq.cost(i -> switch (BuiltInRegistries.ITEM.getKey(i.getItem().value()).getPath()) {
+            case "golden_sheet" -> 2048;
+            case "cogwheel" -> 16;
+            case "large_cogwheel" -> 32;
+            case "iron_nugget" -> 28;
+            default -> -1;
+        });
+        test.assertValueEqual(Route.ceil(cost.multiply(seq.attempts())), BigInteger.valueOf(3035), "One probability roll");
+        test.assertValueEqual(Route.ceil(Route.fuel(1600, 3201)), BigInteger.valueOf(3), "Long batch");
+        test.assertValueEqual(Route.ceil(Route.decimal(.75f).reciprocal().multiply(100)), BigInteger.valueOf(134), "Ceiling");
+        test.succeed();
+    }
+
+    public static void heatedManufacturing(GameTestHelper test) {
+        var f = crate(test, AllItems.BRASS_SHEET.get());
+        var c = f.crate;
+        var data = TechnologyData.get(test.getLevel());
+        setSlot(c, CrateEntity.MODULE, CreateEmc.MODULE.get().getDefaultInstance());
+        setSlot(c, 0, AllItems.ZINC_INGOT.asStack());
+        setSlot(c, 1, new ItemStack(Items.COPPER_INGOT));
+        setSlot(c, 2, new ItemStack(Items.CHARCOAL));
+        data.unlock(f.owner, Tech.PRESS);
+        test.assertTrue(c.planner().craftOnce(c.snapshot(), c.target()) == null, "Locked mixer");
+        test.assertValueEqual(total(c, Items.COPPER_INGOT), 1L, "Failed plan is atomic");
+        data.unlock(f.owner, Tech.MIX);
+        var plan = c.planner().craftOnce(c.snapshot(), c.target());
+        test.assertTrue(plan != null && c.commit(plan), "Multi-step manufacturing");
+        test.assertValueEqual(total(c, AllItems.BRASS_SHEET.get()), 1L, "One pressed sheet");
+        test.assertValueEqual(total(c, AllItems.BRASS_INGOT.get()), 1L, "Keep second ingot");
+        test.assertValueEqual(total(c, Items.CHARCOAL), 0L, "Consume fuel once");
+        var credits = c.snapshot().balances();
+        test.assertTrue(!credits.isEmpty(), "Retain fuel credit");
+        var registries = test.getLevel().registryAccess();
+        c.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registries, c.saveWithoutMetadata(registries)));
+        test.assertValueEqual(c.snapshot().balances(), credits, "Fractional fuel survives a reload");
+        test.succeed();
+    }
+
+    public static void transmutationTableAcceptsBooks(GameTestHelper test) {
+        crate(test, Items.BOOK);
+        var player = net.neoforged.neoforge.common.util.FakePlayerFactory.get(test.getLevel(),
+                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "BookTest"));
+        var table = new com.yaskulsky.equivox.gameObjs.container.TransmutationContainer(1, player.getInventory());
+        var slot = table.getSlot(9);
+        var press = Tech.PRESS.book.get().getDefaultInstance();
+        test.assertTrue(slot.mayPlace(press), "Book in Equivox fire slot");
+        slot.set(press);
+        test.assertFalse(slot.mayPlace(press), "Reject duplicate");
+        test.assertTrue((Prices.of(player).mask & Tech.PRESS.bit()) != 0, "Learned via table");
+        var sheet = AllItems.IRON_SHEET.asStack();
+        test.assertTrue(slot.mayPlace(sheet), "Derived item learning");
+        test.assertTrue(table.getSlot(0).mayPlace(sheet), "Personal EMC recognized by input slots");
+        var inv = table.transmutationInventory;
+        inv.addEmc(BigInteger.valueOf(256));
+        inv.writeIntoOutputSlot(0, sheet);
+        test.assertTrue(table.getSlot(11).getItem().isEmpty(), "Requires item knowledge");
+        slot.set(sheet);
+        inv.writeIntoOutputSlot(0, sheet);
+        test.assertTrue(table.getSlot(11).remove(1).is(sheet.getItem()), "Exchange via Equivox");
+        test.assertValueEqual(inv.getAvailableEmcAsLong(), 0L, "Server charged once");
+        test.succeed();
+    }
+
+    public static void fluidAndSuperheat(GameTestHelper test) {
+        var f = crate(test, Items.LAVA_BUCKET);
+        var data = TechnologyData.get(test.getLevel());
+        var c = f.crate;
+        setSlot(c, CrateEntity.MODULE, CreateEmc.MODULE.get().getDefaultInstance());
+        data.unlock(f.owner, Tech.MIX);
+        var lava = ItemInfo.fromItem(Items.LAVA_BUCKET);
+        test.assertTrue(c.prices().routes(lava).stream().noneMatch(r -> (r.required() & Tech.SUPERHEAT.bit()) != 0),
+                "Mixer alone cannot superheat");
+        data.unlock(f.owner, Tech.SUPERHEAT);
+        var boiling = c.prices().routes(lava).stream().filter(r -> (r.required() & Tech.SUPERHEAT.bit()) != 0).findFirst().orElseThrow();
+        test.assertValueEqual(boiling.inputs().getFirst().units(), 20, "Twenty batches of 50 mB");
+        test.assertValueEqual(boiling.charges().size(), 1, "No additional charcoal");
+        for (var tech : List.of(Tech.PRESS, Tech.CRUSH, Tech.FILL)) data.unlock(f.owner, tech);
+        var cake = ItemInfo.fromItem(AllItems.BLAZE_CAKE.get());
+        var filling = c.prices().routes(cake).stream().filter(r -> (r.required() & Tech.FILL.bit()) != 0).findFirst().orElseThrow();
+        var fee = filling.charges().getFirst();
+        test.assertValueEqual(fee.amount().multiply(4).intValue(), 1, "Quarter bucket");
+        test.assertValueEqual(fee.options().getFirst().value(i -> i.equals(lava) ? 1000 : 600), 400L, "Deduct empty bucket");
+        test.assertTrue(c.prices().value(cake) > 0, "Recursive blaze cake cost");
+        setSlot(c, 0, new ItemStack(Items.COBBLESTONE, 20));
+        setSlot(c, 1, new ItemStack(Items.BUCKET));
+        setSlot(c, 2, AllItems.BLAZE_CAKE.asStack());
+        var plan = c.planner().craftOnce(c.snapshot(), c.target());
+        test.assertTrue(plan != null && c.commit(plan), "Use stored cake");
+        test.assertValueEqual(total(c, Items.LAVA_BUCKET), 1L, "Bucket of lava");
+        test.assertValueEqual(total(c, Items.BUCKET), 0L, "No shell duplication");
+        test.succeed();
+    }
+
+    public static void drainKeepsContainers(GameTestHelper test) {
+        var honey = BuiltInRegistries.ITEM.getValue(Identifier.parse("create:honey_bucket"));
+        var f = crate(test, honey);
+        var c = f.crate;
+        TechnologyData.get(test.getLevel()).unlock(f.owner, Tech.DRAIN);
+        setSlot(c, CrateEntity.MODULE, CreateEmc.MODULE.get().getDefaultInstance());
+        setSlot(c, 0, new ItemStack(Items.HONEY_BOTTLE, 4));
+        setSlot(c, 1, new ItemStack(Items.BUCKET));
+        var plan = c.planner().craftOnce(c.snapshot(), c.target());
+        test.assertTrue(plan != null && c.commit(plan), "Drain into a bucket");
+        test.assertValueEqual(total(c, Items.GLASS_BOTTLE), 4L, "Four bottles returned exactly once");
+        test.assertValueEqual(total(c, honey), 1L, "One honey bucket");
+        test.assertValueEqual(total(c, Items.BUCKET), 0L, "One empty bucket used");
+        test.succeed();
+    }
+
+    public static void expectedAssemblyCharge(GameTestHelper test) {
+        var f = crate(test, AllItems.PRECISION_MECHANISM.get());
+        var c = f.crate;
+        TechnologyData.get(test.getLevel()).unlock(f.owner, Tech.ALL);
+        setSlot(c, CrateEntity.MODULE, CreateEmc.MODULE.get().getDefaultInstance());
+        setSlot(c, 0, AllItems.GOLDEN_SHEET.asStack());
+        setSlot(c, 1, AllBlocks.COGWHEEL.asStack(5));
+        setSlot(c, 2, AllBlocks.LARGE_COGWHEEL.asStack(5));
+        setSlot(c, 3, new ItemStack(Items.IRON_NUGGET, 5));
+        var p = c.prices();
+        var r = p.routes(ItemInfo.fromItem(c.target().getItem())).stream()
+                .filter(route -> (route.required() & Tech.ASSEMBLY.bit()) != 0).findFirst().orElseThrow();
+        var full = r.cost(p::value);
+        test.assertTrue(full != null, "Assembly components have EMC");
+        var surcharge = Route.ceil(full.divide(4));
+        c.insertEmc(surcharge.longValueExact(), EmcAction.EXECUTE);
+        var plan = c.planner().craftOnce(c.snapshot(), c.target());
+        test.assertTrue(plan != null && c.commit(plan), "Expected-cost assembly");
+        test.assertValueEqual(plan.cost(), surcharge, "One 25% supplement for 80% success");
+        test.assertValueEqual(c.snapshot().stock().size(), 1, "No failure rewards or transitional items");
+        test.assertValueEqual(total(c, AllItems.PRECISION_MECHANISM.get()), 1L, "One finished mechanism");
+        test.succeed();
+    }
+
+    public static void deployerToolWear(GameTestHelper test) {
+        var f = crate(test, AllItems.POLISHED_ROSE_QUARTZ.get());
+        var c = f.crate;
+        TechnologyData.get(test.getLevel()).unlock(f.owner, Tech.DEPLOY);
+        setSlot(c, CrateEntity.MODULE, CreateEmc.MODULE.get().getDefaultInstance());
+        setSlot(c, 0, AllItems.ROSE_QUARTZ.asStack());
+        setSlot(c, 1, AllItems.SAND_PAPER.asStack());
+        var plan = c.planner().craftOnce(c.snapshot(), c.target());
+        test.assertTrue(plan != null && c.commit(plan), "Polish with sandpaper");
+        test.assertTrue(c.snapshot().stock().keySet().stream().anyMatch(i ->
+                i.createStack().is(AllItems.SAND_PAPER.get()) && i.createStack().getDamageValue() == 1),
+                "Sandpaper takes one damage");
+        test.succeed();
+    }
+
+    public static void lowerPurchaseKeepsOriginalSale(GameTestHelper test) {
+        crate(test, Items.BOOK);
+        var player = net.neoforged.neoforge.common.util.FakePlayerFactory.get(test.getLevel(),
+                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "PriceTest"));
+        var table = new com.yaskulsky.equivox.gameObjs.container.TransmutationContainer(1, player.getInventory());
+        var inv = table.transmutationInventory;
+        table.getSlot(9).set(Tech.ALL.book.get().getDefaultInstance());
+        var prices = Prices.of(player);
+        var proxy = com.yaskulsky.equivox.api.proxy.IEMCProxy.INSTANCE;
+        var item = prices.extensions().stream().filter(i -> prices.value(i) > 0
+                && proxy.getSellValue(i) > prices.value(i) && i.createStack().getMaxStackSize() >= 2)
+                .min(java.util.Comparator.comparing(ItemInfo::toString)).orElseThrow();
+        long purchase = prices.value(item);
+        long sale = proxy.getSellValue(item);
+        test.assertValueEqual(prices.exchange(item), purchase, "Crate exchange remains available below resale");
+        table.getSlot(9).set(item.createStack());
+        test.assertValueEqual(inv.getAvailableEmcAsLong(), sale, "Original Equivox sale price");
+        inv.writeIntoOutputSlot(0, item.createStack());
+        var bought = table.getSlot(11).remove(1);
+        test.assertTrue(bought.is(item.getItem()), "Discounted output is available");
+        test.assertValueEqual(inv.getAvailableEmcAsLong(), sale - purchase, "Deduct only personal EMC");
+        var source = table.getSlot(27);
+        source.set(bought.copyWithCount(2));
+        table.quickMoveStack(player, 27);
+        test.assertTrue(!source.hasItem(), "Shift sale consumes both items");
+        test.assertValueEqual(inv.getAvailableEmcAsLong(), sale * 3 - purchase, "Original sale price on shift click");
+        test.succeed();
     }
 
     private record Fixture(CrateEntity crate, UUID owner) {}

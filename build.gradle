@@ -62,7 +62,7 @@ neoForge {
         }
         gameTestServer {
             type = 'gameTestServer'
-            gameDirectory = file('run/26.3/gametest')
+            gameDirectory = file(providers.gradleProperty('gameTestDir').getOrElse('run/26.3/gametest'))
             programArguments.addAll('--tests', 'create_emc:*', '--report', 'create-emc-gametest-report.xml')
         }
     }

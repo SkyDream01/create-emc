@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["BSB", "CAC", "BPB"],
+  "key": {
+    "B": "create:brass_sheet",
+    "S": "equivox:philosophers_stone",
+    "P": "create:precision_mechanism",
+    "C": "create:andesite_casing",
+    "A": "create:fluid_tank"
+  },
+  "result": { "id": "create_emc:energy_fluid_tank" }
+}

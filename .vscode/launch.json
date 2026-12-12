@@ -1,0 +1,71 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "Client",
+      "presentation": {
+        "group": "Mod Development - create-emc",
+        "order": 0
+      },
+      "projectName": "create-emc",
+      "mainClass": "net.neoforged.devlaunch.Main",
+      "args": [
+        "@${workspaceFolder}/build/moddev/clientRunProgramArgs.txt"
+      ],
+      "vmArgs": [
+        "@${workspaceFolder}/build/moddev/clientRunVmArgs.txt",
+        "-Dfml.modFolders=create_emc%%${workspaceFolder}/bin/main;create_emc%%${workspaceFolder}/bin/gameTest"
+      ],
+      "cwd": "${workspaceFolder}/run/26.3/client",
+      "env": {},
+      "console": "internalConsole",
+      "shortenCommandLine": "none"
+    },
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "GameTestServer",
+      "presentation": {
+        "group": "Mod Development - create-emc",
+        "order": 1
+      },
+      "projectName": "create-emc",
+      "mainClass": "net.neoforged.devlaunch.Main",
+      "args": [
+        "@${workspaceFolder}/build/moddev/gameTestServerRunProgramArgs.txt"
+      ],
+      "vmArgs": [
+        "@${workspaceFolder}/build/moddev/gameTestServerRunVmArgs.txt",
+        "-Dfml.modFolders=create_emc%%${workspaceFolder}/bin/main;create_emc%%${workspaceFolder}/bin/gameTest"
+      ],
+      "cwd": "${workspaceFolder}/run/26.3/gametest",
+      "env": {},
+      "console": "internalConsole",
+      "shortenCommandLine": "none"
+    },
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "Server",
+      "presentation": {
+        "group": "Mod Development - create-emc",
+        "order": 2
+      },
+      "projectName": "create-emc",
+      "mainClass": "net.neoforged.devlaunch.Main",
+      "args": [
+        "@${workspaceFolder}/build/moddev/serverRunProgramArgs.txt"
+      ],
+      "vmArgs": [
+        "@${workspaceFolder}/build/moddev/serverRunVmArgs.txt",
+        "-Dfml.modFolders=create_emc%%${workspaceFolder}/bin/main;create_emc%%${workspaceFolder}/bin/gameTest"
+      ],
+      "cwd": "${workspaceFolder}/run/26.3/server",
+      "env": {},
+      "console": "internalConsole",
+      "shortenCommandLine": "none"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    "minecraft:book",
+    "equivox:medium_covalence_dust",
+    "create:crushing_wheel",
+    "create:crushing_wheel"
+  ],
+  "result": {
+    "id": "create_emc:crush_book"
+  }
+}

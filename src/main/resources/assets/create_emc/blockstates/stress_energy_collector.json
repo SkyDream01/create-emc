@@ -1,0 +1,27 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "create_emc:block/stress_energy_collector"
+    },
+    "facing=east": {
+      "model": "create_emc:block/stress_energy_collector",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "create_emc:block/stress_energy_collector",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "create_emc:block/stress_energy_collector",
+      "y": 270
+    },
+    "facing=up": {
+      "model": "create_emc:block/stress_energy_collector",
+      "x": 270
+    },
+    "facing=down": {
+      "model": "create_emc:block/stress_energy_collector",
+      "x": 90
+    }
+  }
+}

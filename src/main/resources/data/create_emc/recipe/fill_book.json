@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    "minecraft:book",
+    "equivox:medium_covalence_dust",
+    "create:spout",
+    "create:depot"
+  ],
+  "result": {
+    "id": "create_emc:fill_book"
+  }
+}

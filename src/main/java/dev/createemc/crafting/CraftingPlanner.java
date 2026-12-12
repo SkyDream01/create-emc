@@ -1,7 +1,9 @@
 package dev.createemc.crafting;
 
 import com.yaskulsky.equivox.api.ItemInfo;
+import com.yaskulsky.equivox.shaded.org.apache.commons.math3.fraction.BigFraction;
 import dev.createemc.emc.Knowledge;
+import dev.createemc.tech.*;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -15,7 +17,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.WeakHashMap;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import net.minecraft.server.level.ServerLevel;
@@ -23,16 +24,12 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.Ingredient;
-import net.minecraft.world.item.crafting.RecipeManager;
-import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.item.crafting.ShapedRecipe;
-import net.minecraft.world.item.crafting.ShapelessRecipe;
 import net.minecraft.world.item.crafting.display.SlotDisplayContext;
 
 public final class CraftingPlanner {
-    private static final int MAX_DEPTH = 24;
+    private final Prices prices;
     private static final int MAX_WORK = 4096;
-    private static final Map<RecipeManager, Map<ItemInfo, List<RecipeOption>>> RECIPES = new WeakHashMap<>();
 
     private final ServerLevel level;
     private final Predicate<ItemInfo> learned;
@@ -40,9 +37,11 @@ public final class CraftingPlanner {
     private final BigInteger budget;
     private int work;
     private int workFloor;
+    private int frames;
 
-    public CraftingPlanner(ServerLevel level, Predicate<ItemInfo> learned, boolean hasModule, BigInteger budget) {
+    public CraftingPlanner(ServerLevel level, Prices prices, Predicate<ItemInfo> learned, boolean hasModule, BigInteger budget) {
         this.level = level;
+        this.prices = prices;
         this.learned = learned;
         this.hasModule = hasModule;
         this.budget = budget;
@@ -53,6 +52,22 @@ public final class CraftingPlanner {
         private final Map<ItemInfo, Long> missing;
         private final Set<ItemInfo> crafted;
         private BigInteger cost;
+        private BigFraction fees = BigFraction.ZERO;
+        private BigFraction fuel = BigFraction.ZERO;
+        private final Map<ItemInfo, BigFraction> balances = new HashMap<>();
+        private final Map<ItemInfo, Long> bought = new LinkedHashMap<>();
+        private final Map<ItemInfo, Long> made = new LinkedHashMap<>();
+        private final Map<ItemInfo, Long> materials = new LinkedHashMap<>();
+
+        public Map<ItemInfo, BigFraction> balances() { return Collections.unmodifiableMap(balances); }
+        public Map<ItemInfo, Long> bought() { return Collections.unmodifiableMap(bought); }
+        public Map<ItemInfo, Long> made() { return Collections.unmodifiableMap(made); }
+        public Map<ItemInfo, Long> materials() { return Collections.unmodifiableMap(materials); }
+        public BigInteger fuel() { return Route.ceil(fuel); }
+        public State balances(Map<ItemInfo, BigFraction> initial) {
+            balances.putAll(initial);
+            return this;
+        }
         private final long[] unexpanded;
 
         public State(List<ItemStack> inventory) {
@@ -60,7 +75,7 @@ public final class CraftingPlanner {
             missing = new LinkedHashMap<>();
             crafted = new LinkedHashSet<>();
             cost = BigInteger.ZERO;
-            unexpanded = new long[MAX_DEPTH + 1];
+            unexpanded = new long[Rules.depth.get() + 1];
             for (ItemStack stack : inventory) {
                 if (!stack.isEmpty()) add(ItemInfo.fromStack(stack), stack.getCount());
             }
@@ -71,13 +86,19 @@ public final class CraftingPlanner {
             missing = new LinkedHashMap<>(original.missing);
             crafted = new LinkedHashSet<>(original.crafted);
             cost = original.cost;
+            fees = original.fees;
+            fuel = original.fuel;
+            balances.putAll(original.balances);
+            bought.putAll(original.bought);
+            made.putAll(original.made);
+            materials.putAll(original.materials);
             unexpanded = original.unexpanded.clone();
         }
 
         public Map<ItemInfo, Long> stock() { return Collections.unmodifiableMap(stock); }
         public Map<ItemInfo, Long> missing() { return Collections.unmodifiableMap(missing); }
         public Set<ItemInfo> crafted() { return Collections.unmodifiableSet(crafted); }
-        public BigInteger cost() { return cost; }
+        public BigInteger cost() { return cost.add(Route.ceil(fees)); }
 
         public void addStack(ItemStack stack) {
             if (!stack.isEmpty()) add(ItemInfo.fromStack(stack), stack.getCount());
@@ -137,11 +158,11 @@ public final class CraftingPlanner {
             int expansionOrder = Arrays.compare(unexpanded, other.unexpanded);
             if (expansionOrder != 0) return expansionOrder < 0;
             int missingOrder = Long.compare(shortage(), other.shortage());
-            return missingOrder < 0 || missingOrder == 0 && cost.compareTo(other.cost) < 0;
+            return missingOrder < 0 || missingOrder == 0 && cost().compareTo(other.cost()) < 0;
         }
 
         private boolean addsNoShortageOrCost(State initial) {
-            return Arrays.equals(unexpanded, initial.unexpanded) && missing.equals(initial.missing) && cost.equals(initial.cost);
+            return Arrays.equals(unexpanded, initial.unexpanded) && missing.equals(initial.missing) && cost().equals(initial.cost());
         }
     }
 
@@ -164,8 +185,17 @@ public final class CraftingPlanner {
         workFloor = 0;
         ItemInfo item = ItemInfo.fromStack(target);
         long existing = initial.stock.getOrDefault(item, 0L);
-        return searchRecipes(initial, item, 1, forecast, Set.of(),
+        State best = searchRecipes(initial, item, 1, forecast, Set.of(),
                 output -> output.stock.getOrDefault(item, 0L) > existing ? output : null);
+        long unit = prices.exchange(item);
+        if (hasModule && unit > 0 && knows(initial, item)) {
+            State direct = new State(initial);
+            direct.cost = direct.cost.add(BigInteger.valueOf(unit));
+            direct.add(item, 1);
+            direct.bought.merge(item, 1L, CraftingPlanner::sum);
+            if ((forecast || direct.cost().compareTo(budget) <= 0) && direct.improvesOn(best)) return direct;
+        }
+        return best;
     }
 
     public boolean knows(State state, ItemInfo item) {
@@ -173,48 +203,46 @@ public final class CraftingPlanner {
     }
 
     private State acquireInBatches(State state, ItemInfo target, long count, boolean forecast, Set<ItemInfo> path) {
-        while (count > 0) {
-            count = takeOrExchange(state, target, count, forecast);
-            if (count == 0) return state;
-            if (path.contains(target)) return null;
-
-            State produced = searchRecipes(state, target, count, forecast, path, Function.identity());
-            if (produced == null) return recordShortage(state, target, count, forecast, path.size());
-            long taken = produced.take(target, count);
-            if (taken == 0) return null;
-            count -= taken;
-            state = produced;
-        }
-        return state;
+        return acquireIngredient(state, target, count, forecast, path, Function.identity());
     }
 
     private State acquireIngredient(State state, ItemInfo target, long count, boolean forecast, Set<ItemInfo> path,
                                     Function<State, State> complete) {
-        long needed = takeOrExchange(state, target, count, forecast);
-        if (needed == 0) return complete.apply(state);
-        if (path.contains(target)) return null;
-
-        // Include the following slots when comparing recipes for this ingredient.
-        State result = searchRecipes(state, target, needed, forecast, path, produced -> {
-            long left = needed - produced.take(target, needed);
-            State supplied = acquireInBatches(produced, target, left, forecast, path);
-            return supplied == null ? null : complete.apply(supplied);
-        });
-        if (result != null) return result;
-        State missing = recordShortage(state, target, needed, forecast, path.size());
-        return missing == null ? null : complete.apply(missing);
+        // Continuations also recurse across sibling slots and repeated batches.
+        if (frames >= 96) return null;
+        frames++;
+        try {
+            return choose(state, target, count, forecast, path, complete);
+        } finally {
+            frames--;
+        }
     }
 
-    private long takeOrExchange(State state, ItemInfo target, long count, boolean forecast) {
-        count -= state.take(target, count);
-        if (count == 0) return 0;
-        long exchange = Knowledge.exchangeValue(target);
-        if (exchange == 0 || !knows(state, target)) return count;
-        BigInteger unit = BigInteger.valueOf(exchange);
-        long provided = forecast ? count : budget.subtract(state.cost).max(BigInteger.ZERO).divide(unit)
-                .min(BigInteger.valueOf(count)).longValueExact();
-        state.cost = state.cost.add(unit.multiply(BigInteger.valueOf(provided)));
-        return count - provided;
+    private State choose(State state, ItemInfo target, long count, boolean forecast, Set<ItemInfo> path,
+                         Function<State, State> complete) {
+        long needed = count - state.take(target, count);
+        if (needed == 0) return complete.apply(state);
+        State best = null;
+        long unit = prices.exchange(target);
+        if (unit > 0 && knows(state, target)) {
+            State purchase = new State(state);
+            purchase.cost = purchase.cost.add(BigInteger.valueOf(unit).multiply(BigInteger.valueOf(needed)));
+            purchase.bought.merge(target, needed, CraftingPlanner::sum);
+            if (forecast || purchase.cost().compareTo(budget) <= 0) best = complete.apply(purchase);
+        }
+        if (!path.contains(target) && hasModule && (best == null || !best.addsNoShortageOrCost(state))) {
+            State result = searchRecipes(state, target, needed, forecast, path, produced -> {
+                long left = needed - produced.take(target, needed);
+                if (left == 0) return complete.apply(produced);
+                // A just learned output may supply the remainder without repeating a large recipe tree.
+                if (left >= needed || --work <= workFloor || needed > 128 && !knows(produced, target)) return null;
+                return acquireIngredient(produced, target, left, forecast, path, complete);
+            });
+            if (result != null && result.improvesOn(best)) best = result;
+        }
+        if (best != null || path.contains(target)) return best;
+        State missing = recordShortage(state, target, needed, forecast, path.size());
+        return missing == null ? null : complete.apply(missing);
     }
 
     private State recordShortage(State state, ItemInfo target, long count, boolean forecast, int depth) {
@@ -226,29 +254,28 @@ public final class CraftingPlanner {
 
     private State searchRecipes(State state, ItemInfo target, long count, boolean forecast, Set<ItemInfo> path,
                                 Function<State, State> complete) {
-        if (!hasModule || work <= workFloor || path.size() >= MAX_DEPTH) return null;
+        if (!hasModule || work <= workFloor || path.size() >= Rules.depth.get()) return null;
         var recipes = recipesFor(target);
         if (recipes.isEmpty()) return null;
         Set<ItemInfo> ingredientsPath = new HashSet<>(path);
         ingredientsPath.add(target);
         State best = null;
         int inheritedFloor = workFloor;
-        boolean learnFirst = Knowledge.exchangeValue(target) > 0 && !knows(state, target);
+        boolean learnFirst = prices.exchange(target) > 0 && !knows(state, target);
         for (int index = 0; index < recipes.size() && work > inheritedFloor; index++) {
             work--;
-            RecipeOption option = recipes.get(index);
-            int outputCount = option.outputCount();
+            Route option = recipes.get(index);
+            int outputCount = option.count();
             long batches = count / outputCount + (count % outputCount == 0 ? 0 : 1);
-            if (learnFirst) batches = 1;
 
             // Leave room to try another recipe when the first has many ingredient combinations.
             workFloor = inheritedFloor + Math.min((recipes.size() - index - 1) * 32, (work - inheritedFloor) / 2);
             try {
-                State candidate = fillGrid(state, option.recipe(), target, batches, forecast, ingredientsPath, complete);
+                State candidate = run(state, option, target, batches, forecast, ingredientsPath, complete);
                 if (candidate != null && candidate.addsNoShortageOrCost(state)) return candidate;
                 if (candidate != null && candidate.improvesOn(best)) best = candidate;
-                if (batches > 1 && (candidate == null || candidate.shortage() > state.shortage())) {
-                    State single = fillGrid(state, option.recipe(), target, 1, false, ingredientsPath, complete);
+                if (batches > 1 && (learnFirst || candidate == null || candidate.shortage() > state.shortage())) {
+                    State single = run(state, option, target, 1, forecast, ingredientsPath, complete);
                     if (single != null && single.addsNoShortageOrCost(state)) return single;
                     if (single != null && single.improvesOn(best)) best = single;
                 }
@@ -259,26 +286,120 @@ public final class CraftingPlanner {
         return best;
     }
 
-    private List<RecipeOption> recipesFor(ItemInfo target) {
-        return RECIPES.computeIfAbsent(level.getServer().getRecipeManager(), this::index).getOrDefault(target, List.of());
+    private List<Route> recipesFor(ItemInfo target) {
+        return prices.routes(target);
     }
 
-    private Map<ItemInfo, List<RecipeOption>> index(RecipeManager manager) {
-        Map<ItemInfo, List<RecipeOption>> index = new HashMap<>();
-        manager.getRecipes().stream().sorted(Comparator.comparing(holder -> holder.id().identifier())).forEach(holder -> {
-            if (!(holder.value() instanceof CraftingRecipe recipe) || recipe.getType() != RecipeType.CRAFTING
-                    || recipe.isSpecial()) return;
-            if (recipe instanceof ShapedRecipe shaped) {
-                if (shaped.getWidth() > 3 || shaped.getHeight() > 3) return;
-            } else if (!(recipe instanceof ShapelessRecipe) || recipe.placementInfo().ingredients().size() > 9) return;
-            ItemStack result = recipe.assemble(CraftingInput.EMPTY);
-            if (!result.isEmpty()) index.computeIfAbsent(ItemInfo.fromStack(result), ignored -> new ArrayList<>())
-                    .add(new RecipeOption(recipe, result.getCount()));
-        });
-        return index;
+    private State run(State state, Route route, ItemInfo target, long batches, boolean forecast,
+                      Set<ItemInfo> path, Function<State, State> complete) {
+        if (route.grid() != null) return fillGrid(state, route.grid(), target, batches, forecast, path, complete);
+        if (batches > Long.MAX_VALUE / route.count()) return null;
+        State trial = new State(state);
+        for (Route.Charge charge : route.charges()) {
+            BigFraction amount = charge.amount().multiply(batches).multiply(route.attempts());
+            Route.Source source = null;
+            BigFraction bestFee = null;
+            for (var candidate : charge.options()) {
+                long price = candidate.value(prices::value);
+                BigFraction need = amount;
+                if (candidate.item() != null) need = need.subtract(trial.balances.getOrDefault(candidate.item(), BigFraction.ZERO))
+                        .subtract(new BigFraction(trial.stock.getOrDefault(candidate.item(), 0L)));
+                if (need.compareTo(BigFraction.ZERO) > 0 && price < 0) continue;
+                BigFraction fee = need.compareTo(BigFraction.ZERO) <= 0 ? BigFraction.ZERO : need.multiply(price);
+                if (bestFee == null || fee.compareTo(bestFee) < 0) {
+                    source = candidate;
+                    bestFee = fee;
+                }
+            }
+            if (source == null) return null;
+            long unit = source.value(prices::value);
+            if (unit == 0) continue;
+            if (source.item() != null) {
+                BigFraction owed = amount.subtract(trial.balances.getOrDefault(source.item(), BigFraction.ZERO));
+                if (owed.compareTo(BigFraction.ZERO) > 0) {
+                    long taken = trial.take(source.item(), Route.ceil(owed).min(BigInteger.valueOf(Long.MAX_VALUE)).longValue());
+                    if (taken > 0) {
+                        trial.materials.merge(source.item(), taken, CraftingPlanner::sum);
+                        if (source.empty() != null) trial.add(source.empty(), taken);
+                        owed = owed.subtract(new BigFraction(taken));
+                    }
+                }
+                if (owed.compareTo(BigFraction.ZERO) < 0) trial.balances.put(source.item(), owed.negate());
+                else trial.balances.remove(source.item());
+                amount = owed.compareTo(BigFraction.ZERO) > 0 ? owed : BigFraction.ZERO;
+            }
+            BigFraction fee = amount.multiply(unit);
+            trial.fees = trial.fees.add(fee);
+            if (charge.heat()) trial.fuel = trial.fuel.add(fee);
+        }
+        if (!forecast && trial.cost().compareTo(budget) > 0) return null;
+        return processSlot(trial, route, batches, forecast, path, 0, complete);
     }
 
-    private record RecipeOption(CraftingRecipe recipe, int outputCount) {}
+    private State processSlot(State state, Route route, long batches, boolean forecast, Set<ItemInfo> path,
+                              int index, Function<State, State> complete) {
+        if (--work <= workFloor) return null;
+        if (index == route.inputs().size()) {
+            if (route.returned() != null) {
+                if (batches > Long.MAX_VALUE / route.returnedCount()) return null;
+                state.add(route.returned(), route.returnedCount() * batches);
+            }
+            produce(state, route.output(), route.count() * batches);
+            return complete.apply(state);
+        }
+        Route.Input input = route.inputs().get(index);
+        if (batches > Long.MAX_VALUE / input.units()) return null;
+        long needed = input.catalyst() ? 1 : batches * input.units();
+        Set<ItemInfo> choices = new LinkedHashSet<>();
+        for (ItemInfo stock : state.stock.keySet()) if (input.ingredient().test(stock.createStack())) choices.add(stock);
+        choices.addAll(input.choices());
+        State best = null;
+        for (ItemInfo item : choices) {
+            if (work <= workFloor) break;
+            State trial = new State(state);
+            if (!route.attempts().equals(BigFraction.ONE) && !input.catalyst()) {
+                BigFraction unit = input.unitCost(item, prices::value);
+                if (unit == null && forecast) {
+                    trial.missing.merge(item, needed, CraftingPlanner::sum);
+                    State missing = processSlot(trial, route, batches, true, path, index + 1, complete);
+                    if (missing != null && missing.improvesOn(best)) best = missing;
+                }
+                if (unit == null) continue;
+                trial.fees = trial.fees.add(route.attempts().subtract(BigFraction.ONE).multiply(needed).multiply(unit));
+                if (!forecast && trial.cost().compareTo(budget) > 0) continue;
+            }
+            var tool = item.createStack();
+            boolean wear = input.held() && !input.catalyst() && tool.isDamageableItem();
+            int remaining = tool.getMaxDamage() - tool.getDamageValue();
+            if (wear && remaining <= 0) continue;
+            long copies = wear ? Math.ceilDiv(needed, remaining) : needed;
+            State candidate = acquireIngredient(trial, item, copies, forecast, path, supplied -> {
+                if (input.catalyst()) supplied.add(item, 1);
+                else {
+                    supplied.materials.merge(item, copies, CraftingPlanner::sum);
+                    if (wear && needed % remaining != 0) {
+                        var worn = tool.copy();
+                        worn.setDamageValue(tool.getDamageValue() + (int)(needed % remaining));
+                        supplied.addStack(worn);
+                    } else if (!wear && input.container()) {
+                        var returned = Route.remainder(tool);
+                        if (!returned.isEmpty()) supplied.add(ItemInfo.fromStack(returned), multiply(needed, returned.getCount()));
+                    }
+                }
+                return processSlot(supplied, route, batches, forecast, path, index + 1, complete);
+            });
+            if (candidate == null) continue;
+            if (candidate.addsNoShortageOrCost(state)) return candidate;
+            if (candidate.improvesOn(best)) best = candidate;
+        }
+        return best;
+    }
+
+    private void produce(State state, ItemInfo target, long amount) {
+        state.add(target, amount);
+        state.made.merge(target, amount, CraftingPlanner::sum);
+        if (prices.value(target) > 0 && !knows(state, target)) state.crafted.add(Knowledge.persistent(target));
+    }
 
     private static List<Optional<Ingredient>> ingredientsOf(CraftingRecipe recipe) {
         return switch (recipe) {
@@ -355,8 +476,8 @@ public final class CraftingPlanner {
         for (ItemStack remainder : remainders) {
             if (!remainder.isEmpty()) state.add(ItemInfo.fromStack(remainder), remainder.getCount());
         }
-        state.add(target, multiply(output.getCount(), batches));
-        if (Knowledge.value(target) > 0 && !knows(state, target)) state.crafted.add(Knowledge.persistent(target));
+        for (ItemStack used : grid) if (!used.isEmpty()) state.materials.merge(ItemInfo.fromStack(used), batches, CraftingPlanner::sum);
+        produce(state, target, multiply(output.getCount(), batches));
         return state;
     }
 
