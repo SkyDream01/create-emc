@@ -142,6 +142,57 @@ final class EnergyScenes {
         scene.markAsFinished();
     }
 
+    static void stressBuffer(SceneBuilder builder, SceneBuildingUtil util) {
+        var scene = start(builder, "stress_buffer", "Storing surplus power for emergencies");
+        var collector = util.grid().at(1, 2, 2);
+        var motor = collector.south();
+        var drive = collector.east();
+        var wheel = drive.north().east();
+        var press = motor.east(2);
+        var drives = util.select().fromTo(drive.north(), drive.south());
+        var network = util.select().fromTo(collector.north(), press);
+
+        scene.world().showSection(util.select().fromTo(collector.below(), motor.below()), Direction.DOWN);
+        scene.world().showSection(util.select().fromTo(collector, motor), Direction.DOWN);
+        scene.idle(15);
+        explain(scene, util, collector, "Place the Energy Motor and Stress Energy Collector side by side with both shafts facing the same way.");
+        scene.idle(115);
+
+        star(scene, util, motor);
+        explain(scene, util, motor, "Put one Klein Star in the motor. Leave the collector empty so it charges the motor's star directly.");
+        scene.idle(115);
+
+        scene.world().showSection(drives, Direction.DOWN);
+        scene.idle(15);
+        scene.world().showSection(util.select().position(wheel).add(util.select().position(press)), Direction.DOWN);
+        scene.world().setKineticSpeed(network, 8);
+        scene.idle(15);
+        scene.effects().rotationSpeedIndicator(drive);
+        explain(scene, util, drive, "Link both shafts to the factory with Encased Chain Drives. Match the motor's speed and direction to the network.");
+        scene.idle(115);
+
+        explain(scene, util, collector, "When the water wheel has power to spare, the collector converts the surplus into EMC and charges the star.");
+        scene.idle(45);
+        scene.effects().indicateSuccess(motor);
+        scene.idle(70);
+
+        scene.world().hideSection(util.select().position(wheel), Direction.UP);
+        scene.idle(20);
+        scene.effects().rotationSpeedIndicator(motor);
+        explain(scene, util, motor, "If the water wheel stops, the motor draws on the star to keep the press running. It only covers the shortfall.");
+        scene.idle(45);
+        scene.effects().indicateSuccess(press);
+        scene.idle(70);
+
+        scene.world().showSection(util.select().position(wheel), Direction.DOWN);
+        scene.idle(15);
+        explain(scene, util, wheel, "When surplus power returns, the collector starts charging again. The motor cannot charge itself.");
+        scene.idle(45);
+        scene.effects().indicateSuccess(collector);
+        scene.idle(70);
+        scene.markAsFinished();
+    }
+
     static void collector(SceneBuilder builder, SceneBuildingUtil util) {
         var scene = start(builder, "stress_energy_collector", "Recovering surplus stress as EMC");
         var collector = util.grid().at(1, 2, 2);

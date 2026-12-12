@@ -1,4 +1,11 @@
 {
+  "create_emc.ponder.stress_buffer.header": "用富余动力储能，给工厂应急供能",
+  "create_emc.ponder.stress_buffer.text_1": "紧贴着并排放置能量马达和应力能量收集器，让两个轴端朝向同一侧。",
+  "create_emc.ponder.stress_buffer.text_2": "只在马达里放一颗能量之星。收集器的星槽留空，就能直接给马达里的星充能。",
+  "create_emc.ponder.stress_buffer.text_3": "用一排链式传动箱将两个轴端接入工厂，让马达的转速和转向与传动箱一致。",
+  "create_emc.ponder.stress_buffer.text_4": "工厂负载较低时，收集器把水车的富余动力转成 EMC，存入马达里的能量之星。",
+  "create_emc.ponder.stress_buffer.text_5": "水车停转时，马达消耗星里的 EMC，让辊压机继续运转。平时动力不足，马达也只补足缺口。",
+  "create_emc.ponder.stress_buffer.text_6": "水车恢复供能后，只要有富余动力，收集器就会重新充能。马达自身的动力不会被回收。",
   "create_emc.device.no_star": "未装能量之星",
   "create_emc.device.no_source": "需要能量之星或贴面供能",
   "create_emc.device.no_target": "缺少能量之星或接收端",

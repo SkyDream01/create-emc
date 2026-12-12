@@ -1,4 +1,11 @@
 {
+  "create_emc.ponder.stress_buffer.header": "Storing surplus power for emergencies",
+  "create_emc.ponder.stress_buffer.text_1": "Place the Energy Motor and Stress Energy Collector side by side with both shafts facing the same way.",
+  "create_emc.ponder.stress_buffer.text_2": "Put one Klein Star in the motor. Leave the collector empty so it charges the motor's star directly.",
+  "create_emc.ponder.stress_buffer.text_3": "Link both shafts to the factory with Encased Chain Drives. Match the motor's speed and direction to the network.",
+  "create_emc.ponder.stress_buffer.text_4": "When the water wheel has power to spare, the collector converts the surplus into EMC and charges the star.",
+  "create_emc.ponder.stress_buffer.text_5": "If the water wheel stops, the motor draws on the star to keep the press running. It only covers the shortfall.",
+  "create_emc.ponder.stress_buffer.text_6": "When surplus power returns, the collector starts charging again. The motor cannot charge itself.",
   "create_emc.device.no_star": "No star",
   "create_emc.device.no_source": "Insert star or connect power",
   "create_emc.device.no_target": "No star or adjacent receiver",
