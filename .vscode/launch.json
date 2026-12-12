@@ -1,0 +1,71 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "Client",
+      "presentation": {
+        "group": "Mod Development - create-emc",
+        "order": 0
+      },
+      "projectName": "create-emc",
+      "mainClass": "net.neoforged.devlaunch.Main",
+      "args": [
+        "@F:\\Project\\create-emc\\build\\moddev\\clientRunProgramArgs.txt"
+      ],
+      "vmArgs": [
+        "@F:\\Project\\create-emc\\build\\moddev\\clientRunVmArgs.txt",
+        "-Dfml.modFolders\u003dcreate_emc%%F:\\Project\\create-emc\\bin\\main;create_emc%%F:\\Project\\create-emc\\bin\\gameTest"
+      ],
+      "cwd": "${workspaceFolder}\\run",
+      "env": {},
+      "console": "internalConsole",
+      "shortenCommandLine": "none"
+    },
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "GameTestServer",
+      "presentation": {
+        "group": "Mod Development - create-emc",
+        "order": 1
+      },
+      "projectName": "create-emc",
+      "mainClass": "net.neoforged.devlaunch.Main",
+      "args": [
+        "@F:\\Project\\create-emc\\build\\moddev\\gameTestServerRunProgramArgs.txt"
+      ],
+      "vmArgs": [
+        "@F:\\Project\\create-emc\\build\\moddev\\gameTestServerRunVmArgs.txt",
+        "-Dfml.modFolders\u003dcreate_emc%%F:\\Project\\create-emc\\bin\\main;create_emc%%F:\\Project\\create-emc\\bin\\gameTest"
+      ],
+      "cwd": "${workspaceFolder}\\run\\gametest",
+      "env": {},
+      "console": "internalConsole",
+      "shortenCommandLine": "none"
+    },
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "Server",
+      "presentation": {
+        "group": "Mod Development - create-emc",
+        "order": 2
+      },
+      "projectName": "create-emc",
+      "mainClass": "net.neoforged.devlaunch.Main",
+      "args": [
+        "@F:\\Project\\create-emc\\build\\moddev\\serverRunProgramArgs.txt"
+      ],
+      "vmArgs": [
+        "@F:\\Project\\create-emc\\build\\moddev\\serverRunVmArgs.txt",
+        "-Dfml.modFolders\u003dcreate_emc%%F:\\Project\\create-emc\\bin\\main;create_emc%%F:\\Project\\create-emc\\bin\\gameTest"
+      ],
+      "cwd": "${workspaceFolder}\\run",
+      "env": {},
+      "console": "internalConsole",
+      "shortenCommandLine": "none"
+    }
+  ]
+}

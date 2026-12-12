@@ -3,6 +3,11 @@ package dev.createemc.tech;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Map;
+import moze_intel.projecte.api.ItemInfo;
+import moze_intel.projecte.api.proxy.IEMCProxy;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.material.Fluid;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 public final class Rules {
@@ -31,6 +36,23 @@ public final class Rules {
             B.pop();
         }
         SPEC = B.build();
+    }
+
+    private static String fluidConfig = "";
+    private static Map<String, Long> fluidOverrides = Map.of();
+
+    public static long fluidPrice(Fluid fluid) {
+        String config = fluids.get();
+        if (!config.equals(fluidConfig)) {
+            fluidOverrides = prices(config);
+            fluidConfig = config;
+        }
+        Long fixed = fluidOverrides.get(BuiltInRegistries.FLUID.getKey(fluid).toString());
+        if (fixed != null) return fixed;
+        var bucket = fluid.getBucket();
+        if (bucket == null || bucket == Items.AIR) return -1;
+        return new Route.Source(ItemInfo.fromItem(bucket), ItemInfo.fromItem(Items.BUCKET), null)
+                .value(IEMCProxy.INSTANCE);
     }
 
     static Map<String, Long> prices(String input) {

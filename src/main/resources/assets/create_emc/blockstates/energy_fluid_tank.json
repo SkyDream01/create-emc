@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "": {
+      "model": "create_emc:block/energy_fluid_tank"
+    }
+  }
+}

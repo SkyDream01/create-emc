@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["BSB", "CAC", "BPB"],
+  "key": {
+    "B": { "item": "create:brass_sheet" },
+    "S": { "item": "projecte:philosophers_stone" },
+    "P": { "item": "create:precision_mechanism" },
+    "C": { "item": "create:andesite_casing" },
+    "A": { "item": "create:gearbox" }
+  },
+  "result": { "id": "create_emc:energy_motor" }
+}

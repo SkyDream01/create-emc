@@ -1,0 +1,8 @@
+{
+  "replace": false,
+  "values": [
+    "create_emc:energy_fluid_tank",
+    "create_emc:energy_motor",
+    "create_emc:stress_energy_collector"
+  ]
+}

@@ -1,0 +1,118 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "#side",
+    "side": "create:block/fluid_tank",
+    "end": "create_emc:block/energy_crate_top",
+    "port": "create:block/gearbox",
+    "core": "minecraft:block/lapis_block"
+  },
+  "elements": [
+    {
+      "from": [
+        0,
+        0,
+        0
+      ],
+      "to": [
+        16,
+        16,
+        16
+      ],
+      "faces": {
+        "north": {
+          "texture": "#side",
+          "cullface": "north"
+        },
+        "east": {
+          "texture": "#side",
+          "cullface": "east"
+        },
+        "south": {
+          "texture": "#side",
+          "cullface": "south"
+        },
+        "west": {
+          "texture": "#side",
+          "cullface": "west"
+        },
+        "up": {
+          "texture": "#end",
+          "cullface": "up"
+        },
+        "down": {
+          "texture": "#end",
+          "cullface": "down"
+        }
+      }
+    },
+    {
+      "from": [
+        -0.02,
+        3,
+        5
+      ],
+      "to": [
+        -0.02,
+        13,
+        11
+      ],
+      "faces": {
+        "west": {
+          "texture": "#core"
+        }
+      }
+    },
+    {
+      "from": [
+        16.02,
+        3,
+        5
+      ],
+      "to": [
+        16.02,
+        13,
+        11
+      ],
+      "faces": {
+        "east": {
+          "texture": "#core"
+        }
+      }
+    },
+    {
+      "from": [
+        5,
+        3,
+        16.02
+      ],
+      "to": [
+        11,
+        13,
+        16.02
+      ],
+      "faces": {
+        "south": {
+          "texture": "#core"
+        }
+      }
+    },
+    {
+      "from": [
+        5,
+        3,
+        -0.02
+      ],
+      "to": [
+        11,
+        13,
+        -0.02
+      ],
+      "faces": {
+        "north": {
+          "texture": "#core"
+        }
+      }
+    }
+  ]
+}

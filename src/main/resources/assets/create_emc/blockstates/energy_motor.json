@@ -1,0 +1,27 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "create_emc:block/energy_motor"
+    },
+    "facing=east": {
+      "model": "create_emc:block/energy_motor",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "create_emc:block/energy_motor",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "create_emc:block/energy_motor",
+      "y": 270
+    },
+    "facing=up": {
+      "model": "create_emc:block/energy_motor",
+      "x": 270
+    },
+    "facing=down": {
+      "model": "create_emc:block/energy_motor",
+      "x": 90
+    }
+  }
+}

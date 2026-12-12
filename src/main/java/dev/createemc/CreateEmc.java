@@ -2,6 +2,7 @@ package dev.createemc;
 
 import com.simibubi.create.AllCreativeModeTabs;
 import dev.createemc.tech.*;
+import dev.createemc.energy.*;
 import dev.createemc.crate.CrateBlock;
 import dev.createemc.crate.CrateEntity;
 import dev.createemc.crate.CrateMenu;
@@ -45,6 +46,21 @@ public final class CreateEmc {
             () -> BlockEntityType.Builder.of(CrateEntity::new, CRATE.get()).build(null));
     public static final java.util.function.Supplier<MenuType<CrateMenu>> CRATE_MENU = MENUS.register("energy_crate",
             () -> IMenuTypeExtension.create((id, inventory, buffer) -> new CrateMenu(id, inventory)));
+    private static net.neoforged.neoforge.registries.DeferredBlock<DeviceBlock> device(String name, boolean tank) {
+        var block = BLOCKS.register(name, () -> new DeviceBlock(BlockBehaviour.Properties.ofFullCopy(Blocks.IRON_BLOCK), tank));
+        ITEMS.registerSimpleBlockItem(block);
+        return block;
+    }
+
+    public static final net.neoforged.neoforge.registries.DeferredBlock<DeviceBlock> TANK = device("energy_fluid_tank", true);
+    public static final net.neoforged.neoforge.registries.DeferredBlock<DeviceBlock> MOTOR = device("energy_motor", false);
+    public static final net.neoforged.neoforge.registries.DeferredBlock<DeviceBlock> COLLECTOR = device("stress_energy_collector", false);
+    public static final java.util.function.Supplier<BlockEntityType<TankEntity>> TANK_ENTITY = ENTITIES.register("energy_fluid_tank",
+            () -> BlockEntityType.Builder.of(TankEntity::new, TANK.get()).build(null));
+    public static final java.util.function.Supplier<BlockEntityType<RotaryEntity>> ROTARY_ENTITY = ENTITIES.register("rotary_device",
+            () -> BlockEntityType.Builder.of(RotaryEntity::new, MOTOR.get(), COLLECTOR.get()).build(null));
+    public static final java.util.function.Supplier<MenuType<DeviceMenu>> DEVICE_MENU = MENUS.register("device",
+            () -> IMenuTypeExtension.create((id, inventory, buffer) -> new DeviceMenu(id, inventory, buffer.readEnum(DeviceMenu.Kind.class))));
     public static final DeferredHolder<CreativeModeTab, CreativeModeTab> CREATIVE_TAB = TABS.register("main",
             () -> CreativeModeTab.builder()
                     .title(Component.translatable("itemGroup.create_emc"))
@@ -53,12 +69,16 @@ public final class CreateEmc {
                     .displayItems((parameters, output) -> {
                         output.accept(CRATE_ITEM.get());
                         output.accept(MODULE.get());
+                        output.accept(TANK.get());
+                        output.accept(MOTOR.get());
+                        output.accept(COLLECTOR.get());
                         for (Tech tech : Tech.values()) output.accept(tech.book.get());
                     })
                     .build());
 
     public CreateEmc(IEventBus bus, net.neoforged.fml.ModContainer container) {
         Tech.register(ITEMS);
+        NeoForge.EVENT_BUS.addListener(NetworkSettlement::finish);
         container.registerConfig(net.neoforged.fml.config.ModConfig.Type.SERVER, Rules.SPEC);
         bus.addListener(Prices::configChanged);
         NeoForge.EVENT_BUS.addListener(Prices::reload);
@@ -76,6 +96,7 @@ public final class CreateEmc {
     }
 
     private void capabilities(RegisterCapabilitiesEvent event) {
+        event.registerBlockEntity(Capabilities.FluidHandler.BLOCK, TANK_ENTITY.get(), (tank, side) -> tank);
         event.registerBlockEntity(Capabilities.ItemHandler.BLOCK, CRATE_ENTITY.get(), CrateEntity::automation);
         event.registerBlockEntity(PECapabilities.EMC_STORAGE_CAPABILITY, CRATE_ENTITY.get(), (crate, side) -> crate);
     }

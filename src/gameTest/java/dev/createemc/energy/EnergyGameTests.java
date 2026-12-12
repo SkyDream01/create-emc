@@ -1,0 +1,348 @@
+package dev.createemc.energy;
+
+import com.simibubi.create.AllBlocks;
+import com.simibubi.create.content.kinetics.KineticNetwork;
+import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
+import dev.createemc.CreateEmc;
+import dev.createemc.tech.FluidFixture;
+import moze_intel.projecte.api.capabilities.PECapabilities;
+import moze_intel.projecte.api.capabilities.block_entity.IEmcStorage.EmcAction;
+import moze_intel.projecte.gameObjs.registries.PEBlocks;
+import moze_intel.projecte.gameObjs.items.KleinStar;
+import moze_intel.projecte.gameObjs.registries.PEItems;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.material.Fluids;
+import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.fluids.FluidStack;
+import net.neoforged.neoforge.gametest.GameTestHolder;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+
+import static dev.createemc.energy.EnergyStore.*;
+import static net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction.*;
+
+@GameTestHolder(CreateEmc.ID)
+@PrefixGameTestTemplate(false)
+public final class EnergyGameTests {
+    private static final BlockPos POS = new BlockPos(2, 1, 2);
+
+    @GameTest(template = "crate_test")
+    public static void ponderStructures(GameTestHelper test) throws java.io.IOException {
+        var registry = net.minecraft.core.registries.BuiltInRegistries.BLOCK;
+        for (var block : java.util.List.of(CreateEmc.TANK, CreateEmc.MOTOR, CreateEmc.COLLECTOR)) {
+            String path = "/assets/create_emc/ponder/" + block.getId().getPath() + ".nbt";
+            try (var stream = CreateEmc.class.getResourceAsStream(path)) {
+                test.assertTrue(stream != null, "Missing Ponder template " + path);
+                var tag = net.minecraft.nbt.NbtIo.readCompressed(stream, net.minecraft.nbt.NbtAccounter.unlimitedHeap());
+                var template = new net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate();
+                template.load(registry.asLookup(), tag);
+                var settings = new net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings();
+                test.assertTrue(template.filterBlocks(BlockPos.ZERO, settings, block.get()).size() == 1,
+                        "Expected one featured device in " + path);
+                test.assertTrue(template.filterBlocks(BlockPos.ZERO, settings, net.minecraft.world.level.block.Blocks.AIR).isEmpty(),
+                        "Missing block in " + path);
+            }
+        }
+        test.succeed();
+    }
+
+    private static long capacity() {
+        var stack = PEItems.KLEIN_STAR_EIN.asStack();
+        return ((KleinStar) stack.getItem()).getMaximumEmc(stack) * UNIT;
+    }
+
+    private static void install(EnergyStore energy, long amount) {
+        energy.slots.setItem(0, PEItems.KLEIN_STAR_EIN.asStack());
+        energy.change(amount);
+    }
+
+    @GameTest(template = "crate_test")
+    public static void tankSettlement(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.TANK.get());
+        TankEntity tank = test.getBlockEntity(POS);
+        var pipe = test.getLevel().getCapability(Capabilities.FluidHandler.BLOCK, tank.getBlockPos(), Direction.UP);
+        var player = test.makeMockPlayer(GameType.SURVIVAL);
+        var menu = tank.createMenu(1, player.getInventory(), player);
+        var sample = menu.getSlot(1);
+        var energy = tank.store();
+        FluidFixture.run(() -> {
+            sample.set(new ItemStack(Items.LAVA_BUCKET));
+            install(energy, 1000 * UNIT);
+            tank.tick();
+            test.assertTrue(pipe.drain(750, SIMULATE).getAmount() == 750 && energy.starBalance() == 0, "Paid generation");
+            test.assertTrue(pipe.drain(750, EXECUTE).getAmount() == 750 && sample.getItem().is(Items.LAVA_BUCKET), "Sample intact");
+            menu.setCarried(new ItemStack(Items.STONE));
+            menu.clicked(1, 0, net.minecraft.world.inventory.ClickType.PICKUP, player);
+            test.assertTrue(pipe.getFluidInTank(0).getAmount() == 250 && energy.starBalance() == 0, "Rejected swap is inert");
+            menu.setCarried(new ItemStack(Items.WATER_BUCKET));
+            install(energy, capacity() - 200 * UNIT);
+            menu.clicked(1, 0, net.minecraft.world.inventory.ClickType.PICKUP, player);
+            test.assertTrue(sample.getItem().is(Items.LAVA_BUCKET) && menu.getCarried().is(Items.WATER_BUCKET),
+                    "Failed sample exchange retains both containers");
+            test.assertFalse(tank.toggle() || sample.mayPickup(player), "Partial refund must fail");
+            tank.tick();
+            test.assertTrue(!tank.exports() && pipe.getFluidInTank(0).getAmount() == 250
+                    && energy.starBalance() == capacity() - 200 * UNIT, "Failed switch must preserve state");
+            install(energy, 0);
+            menu.clicked(1, 0, net.minecraft.world.inventory.ClickType.PICKUP, player);
+            test.assertTrue(sample.getItem().is(Items.WATER_BUCKET) && menu.getCarried().is(Items.LAVA_BUCKET)
+                    && energy.starBalance() == 225 * UNIT && pipe.getFluidInTank(0).isEmpty(), "Refund on exchange");
+            tank.tick();
+            test.assertTrue(pipe.drain(250, EXECUTE).getAmount() == 250, "Draw water");
+            tank.tick();
+            test.assertTrue(pipe.getFluidInTank(0).getAmount() == TankEntity.CAPACITY && tank.toggle()
+                    && energy.starBalance() == 225 * UNIT, "Refill and switch");
+            test.assertTrue(pipe.fill(new FluidStack(Fluids.WATER, 1000), EXECUTE) == 0, "Reject free water");
+            var lava = new FluidStack(Fluids.LAVA, 1);
+            for (int i = 0; i < 10; i++) test.assertTrue(pipe.fill(lava, EXECUTE) == 1, "Recover lava");
+            test.assertTrue(energy.starBalance() == 234 * UNIT, "Preserve fractions");
+            install(energy, capacity() - UNIT);
+            test.assertTrue(pipe.fill(lava.copyWithAmount(100), SIMULATE) == 1 && energy.starBalance() == capacity() - UNIT, "Simulate");
+            test.assertTrue(pipe.fill(lava.copyWithAmount(100), EXECUTE) == 1 && pipe.fill(lava, EXECUTE) == 0, "Bound fill");
+            install(energy, 0);
+            tank.toggle();
+            tank.tick();
+            test.assertTrue(pipe.drain(1, EXECUTE).is(Fluids.WATER) && tank.toggle() && energy.starBalance() == 0, "Free water");
+        });
+        var unknown = new FluidStack(com.simibubi.create.AllFluids.TEA.get(), 250);
+        test.assertTrue(pipe.fill(unknown, EXECUTE) == 0, "Reject unpriced fluid");
+        tank.toggle();
+        var registries = test.getLevel().registryAccess();
+        var saved = tank.saveWithoutMetadata(registries);
+        saved.put("Fluid", unknown.save(registries));
+        tank.loadWithComponents(saved, registries);
+        test.assertTrue(!tank.toggle() && tank.store().status == Status.UNKNOWN_RESIDUE
+                && tank.getFluidInTank(0).getAmount() == 250 && sample.getItem().is(Items.WATER_BUCKET), "Unknown refund");
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void liveMotorAndMillstone(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.MOTOR.get().defaultBlockState().setValue(DeviceBlock.FACING, Direction.UP));
+        test.setBlock(POS.above(), AllBlocks.MILLSTONE.get());
+        RotaryEntity motor = test.getBlockEntity(POS);
+        KineticBlockEntity mill = test.getBlockEntity(POS.above());
+        install(motor.store(), 10 * UNIT);
+        test.runAfterDelay(6, () -> {
+            test.assertTrue(mill.getSpeed() == 64 && motor.work > 0 && motor.store().starBalance() < 10 * UNIT,
+                    "Actual shaft connection, speed=" + mill.getSpeed() + " work=" + motor.work);
+            motor.store().slots.clearContent();
+        });
+        test.runAfterDelay(10, () -> {
+            test.assertTrue(mill.getSpeed() == 0 && motor.work == 0, "Stop when empty");
+            test.succeed();
+        });
+    }
+
+    @GameTest(template = "crate_test")
+    public static void liveCollector(GameTestHelper test) {
+        test.setBlock(POS, AllBlocks.CREATIVE_MOTOR.getDefaultState().setValue(DeviceBlock.FACING, Direction.UP));
+        test.setBlock(POS.above(), CreateEmc.COLLECTOR.get().defaultBlockState().setValue(DeviceBlock.FACING, Direction.DOWN));
+        RotaryEntity collector = test.getBlockEntity(POS.above());
+        test.runAfterDelay(4, () -> {
+            test.assertTrue(collector.work == 0 && collector.store().status == Status.NO_TARGET,
+                    "Cannot collect without a destination");
+            install(collector.store(), 0);
+        });
+        test.runAfterDelay(8, () -> {
+            test.assertTrue(collector.work > 0 && collector.store().starBalance() >= collector.work
+                    && collector.getOrCreateNetwork().getActualStressOf(collector) == collector.work / 1000f,
+                    "Live collector work=" + collector.work + " speed=" + collector.getSpeed());
+            test.succeed();
+        });
+    }
+
+    @GameTest(template = "crate_test")
+    public static void starAndExternalPower(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.MOTOR.get());
+        RotaryEntity motor = test.getBlockEntity(POS);
+        var energy = motor.store();
+        var registry = test.getLevel().registryAccess();
+        test.assertTrue(test.getLevel().getCapability(PECapabilities.EMC_STORAGE_CAPABILITY,
+                motor.getBlockPos(), Direction.UP) == null, "No independent EMC capability");
+        install(energy, 2 * UNIT);
+        energy.change(-UNIT / 4);
+        var star = energy.slots.removeItemNoUpdate(0);
+        var holder = star.getCapability(PECapabilities.EMC_HOLDER_ITEM_CAPABILITY);
+        test.assertTrue(holder.getStoredEmc(star) == 1 && energy.available(false) == 0
+                && !motor.saveWithoutMetadata(registry).contains("Energy"), "No residual machine balance");
+        energy.slots.setItem(0, star);
+        test.assertTrue(energy.starBalance() == 7 * UNIT / 4, "Remainder travels with star");
+        energy.slots.clearContent();
+        test.setBlock(POS.east(), PEBlocks.CONDENSER.getBlock());
+        test.setBlock(POS.east().above(), PEBlocks.RELAY.getBlock());
+        moze_intel.projecte.api.block_entity.BaseEmcBlockEntity relay = test.getBlockEntity(POS.east().above());
+        relay.insertEmc(50, EmcAction.EXECUTE);
+        motor.tick();
+        test.assertTrue(motor.getGeneratedSpeed() == 0 && energy.available(false) == 0, "No diagonal supply");
+        test.setBlock(POS.east(), PEBlocks.RELAY_MK2.getBlock());
+        relay = test.getBlockEntity(POS.east());
+        relay.insertEmc(5, EmcAction.EXECUTE);
+        motor.tick();
+        test.assertTrue(motor.getGeneratedSpeed() == 64 && relay.getStoredEmc() == 5, "Idle motor cannot drain relay");
+        for (int i = 0; i < 4; i++) energy.change(-UNIT / 4);
+        test.assertTrue(relay.getStoredEmc() == 4 && energy.starBalance() == 0, "Direct fractional payment");
+        test.setBlock(POS.east(), PEBlocks.COLLECTOR_MK3.getBlock());
+        moze_intel.projecte.api.block_entity.BaseEmcBlockEntity source = test.getBlockEntity(POS.east());
+        var tag = source.saveWithoutMetadata(registry);
+        tag.putLong("emc", 3);
+        source.loadWithComponents(tag, registry);
+        test.assertTrue(energy.available(false) == 3 * UNIT, "Collector supply");
+        energy.change(-2 * UNIT);
+        test.assertTrue(source.getStoredEmc() == 1, "Collector billed directly");
+        test.setBlock(POS.east(), net.minecraft.world.level.block.Blocks.AIR);
+        motor.tick();
+        test.assertTrue(motor.getGeneratedSpeed() == 0, "Disconnect stops motor");
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void starlessTank(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.TANK.get());
+        TankEntity tank = test.getBlockEntity(POS);
+        FluidFixture.run(() -> {
+            tank.store().slots.setItem(1, new ItemStack(Items.LAVA_BUCKET));
+            tank.tick();
+            test.assertTrue(tank.getFluidInTank(0).isEmpty(), "No free lava");
+            test.setBlock(POS.east(), PEBlocks.RELAY.getBlock());
+            moze_intel.projecte.api.block_entity.BaseEmcBlockEntity relay = test.getBlockEntity(POS.east());
+            relay.insertEmc(250, EmcAction.EXECUTE);
+            tank.tick();
+            test.assertTrue(tank.getFluidInTank(0).getAmount() == 250 && relay.getStoredEmc() == 0, "Exact draw");
+            test.setBlock(POS.east(), net.minecraft.world.level.block.Blocks.AIR);
+            test.assertFalse(tank.toggle(), "No refund without destination");
+            test.setBlock(POS.east(), PEBlocks.RELAY.getBlock());
+            relay = test.getBlockEntity(POS.east());
+            test.assertTrue(tank.toggle() && relay.getStoredEmc() == 225, "Refund into relay");
+            test.setBlock(POS.east(), net.minecraft.world.level.block.Blocks.AIR);
+            var lava = new FluidStack(Fluids.LAVA, 100);
+            test.assertTrue(tank.fill(lava, EXECUTE) == 0, "Reject when no receiver");
+            test.setBlock(POS.east(), CreateEmc.MOTOR.get());
+            RotaryEntity motor = test.getBlockEntity(POS.east());
+            test.assertTrue(tank.fill(lava, EXECUTE) == 0, "Starless motor cannot store EMC");
+            install(motor.store(), 0);
+            test.assertTrue(tank.fill(lava, EXECUTE) == 100 && motor.store().starBalance() == 90 * UNIT,
+                    "Output directly to adjacent star");
+        });
+        test.succeed();
+    }
+
+    private static RotaryEntity rotary(GameTestHelper test, BlockPos pos, boolean motor, int rpm) {
+        test.setBlock(pos, motor ? CreateEmc.MOTOR.get() : CreateEmc.COLLECTOR.get());
+        RotaryEntity entity = test.getBlockEntity(pos);
+        if (motor) {
+            entity.rpm = rpm;
+            install(entity.store(), 64 * UNIT);
+            entity.tick();
+        } else {
+            install(entity.store(), 0);
+            entity.setSpeed(rpm);
+        }
+        return entity;
+    }
+
+    @GameTest(template = "crate_test")
+    public static void sharedRelay(GameTestHelper test) {
+        test.setBlock(POS, PEBlocks.RELAY.getBlock());
+        moze_intel.projecte.api.block_entity.BaseEmcBlockEntity relay = test.getBlockEntity(POS);
+        relay.insertEmc(4, EmcAction.EXECUTE);
+        test.setBlock(POS.west(), CreateEmc.MOTOR.get());
+        test.setBlock(POS.east(), CreateEmc.MOTOR.get());
+        RotaryEntity a = test.getBlockEntity(POS.west());
+        RotaryEntity b = test.getBlockEntity(POS.east());
+        a.rpm = 16;
+        b.rpm = 48;
+        a.tick();
+        b.tick();
+        test.setBlock(POS.above(), AllBlocks.SHAFT.get());
+        KineticBlockEntity load = test.getBlockEntity(POS.above());
+        load.setSpeed(1);
+        var net = new KineticNetwork();
+        net.members.put(a, 0f);
+        net.members.put(b, 0f);
+        net.members.put(load, 5120f);
+        NetworkSettlement.settle(net);
+        test.assertTrue(a.work + b.work == 0 && a.store().status == Status.OVERLOAD
+                && relay.getStoredEmc() == 4, "Do not count the same relay twice");
+        net.members.put(load, 4096f);
+        NetworkSettlement.settle(net);
+        test.assertTrue(a.work == UNIT && b.work == 3 * UNIT && relay.getStoredEmc() == 0,
+                "Shared relay pays exactly once");
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void networkSharesAndOverload(GameTestHelper test) {
+        var a = rotary(test, POS, true, 16);
+        var b = rotary(test, POS.east(), true, 48);
+        var c = rotary(test, POS.above(), false, 64);
+        var d = rotary(test, POS.east().above(), false, 128);
+        test.setBlock(POS.west(), AllBlocks.CREATIVE_MOTOR.get());
+        KineticBlockEntity source = test.getBlockEntity(POS.west());
+        source.initialize();
+        var net = new KineticNetwork();
+        for (var device : new RotaryEntity[]{a, b, c, d}) net.members.put(device, 0f);
+        net.sources.put(source, 8192 / Math.abs(source.getGeneratedSpeed()));
+        source.setSpeed(1);
+        net.members.put(source, 2048f);
+        NetworkSettlement.settle(net);
+        test.assertTrue(c.work == 2048000 && d.work == 4096000 && a.work + b.work == 0, "1:2 surplus");
+        install(d.store(), capacity());
+        NetworkSettlement.settle(net);
+        test.assertTrue(c.work == 4096000 && d.work == 0, "Full collector excluded");
+        net.members.put(source, 8192f);
+        NetworkSettlement.settle(net);
+        test.assertTrue(a.work + b.work + c.work + d.work == 0, "Production first");
+        net.members.put(source, 12288f);
+        NetworkSettlement.settle(net);
+        test.assertTrue(a.work == 1024000 && b.work == 3072000 && c.work + d.work == 0, "1:3 shortfall");
+        net.members.put(source, 30000f);
+        NetworkSettlement.settle(net);
+        test.assertTrue(a.store().status == Status.OVERLOAD && a.store().starBalance() == 63 * UNIT
+                && b.store().starBalance() == 61 * UNIT, "No charge on overload");
+        net.sources.remove(source);
+        net.members.put(source, 0f);
+        NetworkSettlement.settle(net);
+        test.assertTrue(a.work + b.work + c.work + d.work == 0, "No motor harvesting");
+        install(a.store(), UNIT / 2);
+        install(b.store(), 4 * UNIT);
+        net.members.put(source, 4096f);
+        NetworkSettlement.settle(net);
+        test.assertTrue(a.work == UNIT / 2 && b.work == 7 * UNIT / 2, "Redistribute unpaid share");
+        net.members.put(source, 2048f);
+        NetworkSettlement.settle(net);
+        test.assertTrue(a.work + b.work == 0 && a.store().status == Status.OVERLOAD, "Short of EMC");
+        net.members.remove(b);
+        net.sources.remove(b);
+        net.members.remove(d);
+        install(a.store(), UNIT);
+        install(c.store(), 0);
+        var registry = test.getLevel().registryAccess();
+        for (int i = 0; i < 4; i++) {
+            net.members.put(source, 256f);
+            NetworkSettlement.settle(net);
+            net.members.put(source, 0f);
+            net.sources.put(source, 256 / Math.abs(source.getGeneratedSpeed()));
+            NetworkSettlement.settle(net);
+            net.sources.remove(source);
+            test.assertTrue(a.store().starBalance() == (3 - i) * UNIT / 4 && c.store().starBalance() == (i + 1) * UNIT / 4,
+                    "Step " + i + " motor=" + a.store().starBalance() + " collector=" + c.store().starBalance()
+                            + " speed=" + c.getTheoreticalSpeed() + " source=" + source.getGeneratedSpeed()
+                            + " status=" + a.store().status);
+            if (i == 1) {
+                a.loadWithComponents(a.saveWithoutMetadata(registry), registry);
+                c.loadWithComponents(c.saveWithoutMetadata(registry), registry);
+                test.assertTrue(a.store().starBalance() == UNIT / 2 && c.store().starBalance() == UNIT / 2, "Saved fractions");
+                // The synthetic network has no physical shaft to restore rotation on load.
+                c.setSpeed(64);
+            }
+        }
+        test.assertTrue(a.store().starBalance() == 0 && c.store().starBalance() == UNIT, "Quarter EMC across reload");
+        test.succeed();
+    }
+}
