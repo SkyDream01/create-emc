@@ -1,9 +1,7 @@
 package dev.createemc.crafting;
 
-import com.simibubi.create.content.kinetics.crafter.MechanicalCraftingRecipe;
 import com.yaskulsky.equivox.api.ItemInfo;
 import dev.createemc.emc.Knowledge;
-import dev.createemc.mixin.MechanicalInputAccess;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -26,6 +24,7 @@ import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeManager;
+import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.item.crafting.ShapedRecipe;
 import net.minecraft.world.item.crafting.ShapelessRecipe;
 import net.minecraft.world.item.crafting.display.SlotDisplayContext;
@@ -267,10 +266,11 @@ public final class CraftingPlanner {
     private Map<ItemInfo, List<RecipeOption>> index(RecipeManager manager) {
         Map<ItemInfo, List<RecipeOption>> index = new HashMap<>();
         manager.getRecipes().stream().sorted(Comparator.comparing(holder -> holder.id().identifier())).forEach(holder -> {
-            if (!(holder.value() instanceof ShapedRecipe || holder.value() instanceof ShapelessRecipe
-                    || holder.value() instanceof MechanicalCraftingRecipe)) return;
-            var recipe = (CraftingRecipe) holder.value();
-            if (!(recipe instanceof MechanicalCraftingRecipe) && recipe.isSpecial()) return;
+            if (!(holder.value() instanceof CraftingRecipe recipe) || recipe.getType() != RecipeType.CRAFTING
+                    || recipe.isSpecial()) return;
+            if (recipe instanceof ShapedRecipe shaped) {
+                if (shaped.getWidth() > 3 || shaped.getHeight() > 3) return;
+            } else if (!(recipe instanceof ShapelessRecipe) || recipe.placementInfo().ingredients().size() > 9) return;
             ItemStack result = recipe.assemble(CraftingInput.EMPTY);
             if (!result.isEmpty()) index.computeIfAbsent(ItemInfo.fromStack(result), ignored -> new ArrayList<>())
                     .add(new RecipeOption(recipe, result.getCount()));
@@ -282,7 +282,6 @@ public final class CraftingPlanner {
 
     private static List<Optional<Ingredient>> ingredientsOf(CraftingRecipe recipe) {
         return switch (recipe) {
-            case MechanicalCraftingRecipe mechanical -> mechanical.getPattern().ingredients();
             case ShapedRecipe shaped -> shaped.getIngredients();
             default -> recipe.placementInfo().ingredients().stream().map(Optional::of).toList();
         };
@@ -291,14 +290,19 @@ public final class CraftingPlanner {
     private State fillGrid(State state, CraftingRecipe recipe, ItemInfo target, long batches, boolean forecast,
                            Set<ItemInfo> path, Function<State, State> complete) {
         var ingredients = ingredientsOf(recipe);
-        if (ingredients.isEmpty() || ingredients.size() > 81) return null;
+        if (ingredients.isEmpty()) return null;
         List<ItemStack> grid = new ArrayList<>(Collections.nCopies(ingredients.size(), ItemStack.EMPTY));
         List<Integer> occupied = new ArrayList<>();
+        long[] choices = new long[ingredients.size()];
         for (int slot = 0; slot < ingredients.size(); slot++) {
-            if (ingredients.get(slot).isPresent()) occupied.add(slot);
+            if (ingredients.get(slot).isEmpty()) continue;
+            Ingredient ingredient = ingredients.get(slot).orElseThrow();
+            var custom = ingredient.getCustomIngredient();
+            choices[slot] = custom == null ? ingredient.getValues().size() : custom.items().count();
+            occupied.add(slot);
         }
         if (occupied.isEmpty()) return null;
-        occupied.sort(Comparator.comparingLong(slot -> ingredients.get(slot).orElseThrow().items().count()));
+        occupied.sort(Comparator.comparingLong(slot -> choices[slot]));
         return fillSlot(state, recipe, target, batches, forecast, path, ingredients, occupied, grid, 0, complete);
     }
 
@@ -336,17 +340,12 @@ public final class CraftingPlanner {
     }
 
     private State finish(State state, CraftingRecipe recipe, ItemInfo target, List<ItemStack> grid, long batches) {
-        int width = switch (recipe) {
-            case MechanicalCraftingRecipe mechanical -> mechanical.getPattern().width();
-            case ShapedRecipe shaped -> shaped.getWidth();
-            default -> Math.min(3, grid.size());
-        };
+        int width = recipe instanceof ShapedRecipe shaped ? shaped.getWidth() : Math.min(3, grid.size());
         int height = (grid.size() + width - 1) / width;
         List<ItemStack> inputItems = new ArrayList<>(width * height);
         for (ItemStack stack : grid) inputItems.add(stack.copy());
         while (inputItems.size() < width * height) inputItems.add(ItemStack.EMPTY);
-        CraftingInput input = recipe instanceof MechanicalCraftingRecipe
-                ? MechanicalInputAccess.createEmc$input(width, height, inputItems) : CraftingInput.of(width, height, inputItems);
+        CraftingInput input = CraftingInput.of(width, height, inputItems);
         if (!recipe.matches(input, level)) return null;
         ItemStack output = recipe.assemble(input);
         if (output.isEmpty() || !target.equals(ItemInfo.fromStack(output))) return null;

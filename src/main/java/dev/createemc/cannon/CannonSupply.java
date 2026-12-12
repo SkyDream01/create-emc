@@ -5,10 +5,10 @@ import com.simibubi.create.content.schematics.requirement.ItemRequirement.ItemUs
 import com.simibubi.create.content.schematics.requirement.ItemRequirement.StackRequirement;
 import com.simibubi.create.foundation.item.IItemHandler;
 import com.simibubi.create.foundation.item.ItemHandlerHelper;
+import com.simibubi.create.foundation.item.ResourceHandlerItemAdapter;
 import com.yaskulsky.equivox.api.ItemInfo;
 import dev.createemc.crafting.CraftingPlanner.State;
 import dev.createemc.crate.CrateEntity;
-import dev.createemc.mixin.InventoryAdapterAccess;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -19,6 +19,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.Containers;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.neoforged.neoforge.capabilities.Capabilities;
 
 public final class CannonSupply {
     private CannonSupply() {}
@@ -103,7 +104,7 @@ public final class CannonSupply {
     }
 
     private static Allocation reserve(SchematicannonBlockEntity cannon, List<CrateEntity> crates, List<Demand> demands) {
-        var external = externalStock(cannon, crates);
+        var external = externalStock(cannon);
         Map<CrateEntity, State> states = new LinkedHashMap<>();
         for (CrateEntity crate : crates) states.put(crate, crate.snapshot());
         List<Demand> shortages = new ArrayList<>();
@@ -123,11 +124,17 @@ public final class CannonSupply {
         return new Allocation(external, states, shortages);
     }
 
-    private static List<ExternalSlot> externalStock(SchematicannonBlockEntity cannon, List<CrateEntity> crates) {
+    private static List<ExternalSlot> externalStock(SchematicannonBlockEntity cannon) {
         List<ExternalSlot> slots = new ArrayList<>();
-        for (IItemHandler handler : cannon.attachedInventories) {
-            if (handler == null || handler instanceof InventoryAdapterAccess adapter
-                    && crates.stream().anyMatch(crate -> crate.ownsHandler(adapter.createEmc$getHandler()))) continue;
+        Level level = cannon.getLevel();
+        if (level == null) return slots;
+        // Wrapped capabilities can hide handler identity. Count crates only through their snapshots.
+        for (Direction direction : Direction.values()) {
+            BlockPos pos = cannon.getBlockPos().relative(direction);
+            if (!level.isLoaded(pos) || level.getBlockEntity(pos) instanceof CrateEntity) continue;
+            var inventory = level.getCapability(Capabilities.Item.BLOCK, pos, direction.getOpposite());
+            if (inventory == null) continue;
+            IItemHandler handler = new ResourceHandlerItemAdapter(inventory);
             for (int slot = 0; slot < handler.getSlots(); slot++) {
                 ItemStack stack = handler.getStackInSlot(slot);
                 if (stack.isEmpty()) continue;

@@ -85,7 +85,8 @@ public final class CrateGameTests {
             Map.entry("recipe_choice_leaves_materials_for_following_slots", CrateGameTests::recipeChoiceLeavesMaterialsForFollowingSlots),
             Map.entry("exchange_charges_only_extracted_items", CrateGameTests::exchangeChargesOnlyExtractedItems),
             Map.entry("standalone_crafts_and_learns_intermediate_and_result", CrateGameTests::standaloneCraftsAndLearnsIntermediateAndResult),
-            Map.entry("mechanical_crafting_uses_the_actual_recipe_grid", CrateGameTests::mechanicalCraftingUsesTheActualRecipeGrid),
+            Map.entry("cannon_requires_finished_crushing_wheel", CrateGameTests::cannonRequiresFinishedCrushingWheel),
+            Map.entry("cannon_exchanges_learned_gunpowder", CrateGameTests::cannonExchangesLearnedGunpowder),
             Map.entry("checklist_deducts_stored_base_ingredients", CrateGameTests::checklistDeductsStoredBaseIngredients),
             Map.entry("collectors_push_and_condensers_supply_on_demand", CrateGameTests::collectorsPushAndCondensersSupplyOnDemand),
             Map.entry("cannon_crafts_blueprint_block", CrateGameTests::cannonPrintsBothChecklistsAndCraftsBlueprintBlock)
@@ -101,7 +102,7 @@ public final class CrateGameTests {
     public static void registerTests(RegisterGameTestsEvent event) {
         var environment = event.registerEnvironment(id("game_tests"), new TestEnvironmentDefinition.AllOf(List.of()));
         TESTS.keySet().forEach(name -> {
-            int timeout = name.equals("cannon_crafts_blueprint_block") ? 180 : 100;
+            int timeout = name.startsWith("cannon_") ? 180 : 100;
             var data = new TestData<>(environment, Level.OVERWORLD, STRUCTURE, timeout, 0, true,
                     Rotation.NONE, false, 1, 1, true, 5);
             var function = ResourceKey.create(Registries.TEST_FUNCTION, id(name));
@@ -127,7 +128,9 @@ public final class CrateGameTests {
         for (var stack : List.of(new ItemStack(Items.IRON_INGOT, 64), star, module, target)) {
             var entry = items.addChild();
             entry.putInt("Slot", index++);
-            entry.store(ItemStack.MAP_CODEC, stack);
+            // Keep the original flat layout and integer slot independent of the current save codec.
+            entry.putString("id", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+            entry.putInt("count", stack.getCount());
         }
         saved.putBoolean("Running", true);
         crate.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registries, saved.buildResult()));
@@ -326,21 +329,97 @@ public final class CrateGameTests {
         });
     }
 
-    public static void mechanicalCraftingUsesTheActualRecipeGrid(GameTestHelper test) {
+    public static void cannonExchangesLearnedGunpowder(GameTestHelper test) {
+        Fixture fixture = crate(test, Items.DIAMOND);
+        CrateEntity crate = fixture.crate;
+        var powder = ItemInfo.fromItem(Items.GUNPOWDER);
+        long price = Knowledge.exchangeValue(powder);
+        test.assertTrue(price > 0, "Gunpowder must have an EMC price");
+        crate.insertEmc(price * 2, EmcAction.EXECUTE);
+        setSlot(crate, 0, new ItemStack(Items.STONE));
+        BlockPos target = new BlockPos(5, 1, 5);
+        var cannon = loadBlueprint(test, target, Blocks.STONE, "stone.nbt");
+        test.runAfterDelay(5, () -> {
+            test.assertValueEqual(cannon.remainingFuel, 0, "Unknown gunpowder cannot fuel the cannon");
+            test.assertValueEqual(crate.getStoredEmc(), price * 2, "No charge before learning");
+            Knowledge.learn(test.getLevel(), fixture.owner, Set.of(powder));
+            cannon.inventory.setStackInSlot(4, new ItemStack(Items.GUNPOWDER));
+        });
+        test.runAfterDelay(10, () -> {
+            test.assertValueEqual(cannon.remainingFuel, cannon.getShotsPerGunpowder(), "Physical fuel first");
+            test.assertValueEqual(crate.getStoredEmc(), price * 2, "Physical fuel costs no EMC");
+            cannon.remainingFuel = 0;
+            cannon.state = SchematicannonBlockEntity.State.RUNNING;
+        });
+        test.succeedWhen(() -> {
+            test.assertBlockPresent(Blocks.STONE, target);
+            test.assertValueEqual(crate.getStoredEmc(), price, "Charge for exactly one gunpowder");
+            test.assertValueEqual(cannon.remainingFuel, cannon.getShotsPerGunpowder() - 1, "One shot fired");
+        });
+    }
+
+    public static void cannonRequiresFinishedCrushingWheel(GameTestHelper test) {
         Item target = AllBlocks.CRUSHING_WHEEL.asItem();
         CrateEntity crate = crate(test, target).crate;
         setSlot(crate, CrateEntity.MODULE, CreateEmc.MODULE.get().getDefaultInstance());
         setSlot(crate, 0, AllItems.ANDESITE_ALLOY.asStack(16));
         setSlot(crate, 1, new ItemStack(Items.OAK_PLANKS, 4));
         setSlot(crate, 2, new ItemStack(Items.STONE));
-        State preview = crate.planner().previewCraft(crate.snapshot(), crate.target());
-        test.assertTrue(preview != null && preview.missing().isEmpty(), "Mechanical recipe preview should use stored ingredients");
-        test.assertValueEqual(preview.stock().get(ItemInfo.fromItem(target)), 2L, "Preview covers one mechanical recipe batch");
-        crate.toggleRunning();
-        test.succeedWhen(() -> {
-            test.assertValueEqual(total(crate, target), 2L, "Mechanical crafting recipe output");
-            test.assertValueEqual(total(crate, AllItems.ANDESITE_ALLOY.get()), 0L, "Used alloy");
+        test.assertTrue(crate.planner().previewCraft(crate.snapshot(), crate.target()) == null,
+                "Mechanical recipes must not appear in workbench previews");
+        test.assertTrue(crate.planner().craftOnce(crate.snapshot(), crate.target()) == null,
+                "A full set of mechanical ingredients must not enable standalone crafting");
+        BlockPos destination = new BlockPos(5, 1, 5);
+        var cannon = loadBlueprint(test, destination, AllBlocks.CRUSHING_WHEEL.get(), "crushing_wheel.nbt");
+        test.runAfterDelay(5, () -> {
+            var book = cannon.checklist.createWrittenBook().get(DataComponents.WRITTEN_BOOK_CONTENT);
+            test.assertTrue(book.pages().stream().anyMatch(page -> page.raw().getString()
+                    .contains(crate.target().getHoverName().getString() + "\n x1 |")), "Book must list one finished wheel");
+            cannon.inventory.setStackInSlot(4, new ItemStack(Items.GUNPOWDER));
+            cannon.state = SchematicannonBlockEntity.State.RUNNING;
         });
+        test.runAfterDelay(45, () -> {
+            test.assertTrue(cannon.state == SchematicannonBlockEntity.State.PAUSED
+                    && cannon.missingItem != null && cannon.missingItem.is(target), "Cannon must wait for the wheel");
+            test.assertBlockPresent(Blocks.AIR, destination);
+            setSlot(crate, 3, new ItemStack(target));
+            var demand = new StackRequirement(new ItemStack(target), ItemUseType.CONSUME);
+            var estimate = CannonSupply.estimate(cannon, List.of(crate), List.of(new CannonSupply.Demand(demand, 2)));
+            test.assertValueEqual(estimate.missing().getOrDefault(ItemInfo.fromItem(target), 0L), 1L,
+                    "One stored wheel cannot supply two placements");
+        });
+        test.succeedWhen(() -> {
+            test.assertBlockPresent(AllBlocks.CRUSHING_WHEEL.get(), destination);
+            test.assertValueEqual(total(crate, target), 0L, "Consumed the supplied wheel");
+            test.assertValueEqual(total(crate, AllItems.ANDESITE_ALLOY.get()), 16L, "Preserved alloy");
+            test.assertValueEqual(total(crate, Items.OAK_PLANKS), 4L, "Preserved planks");
+            test.assertValueEqual(total(crate, Items.STONE), 1L, "Preserved stone");
+        });
+    }
+
+    private static SchematicannonBlockEntity loadBlueprint(GameTestHelper test, BlockPos target,
+                                                          net.minecraft.world.level.block.Block block, String filename) {
+        BlockPos cannonPos = CRATE.east();
+        test.setBlock(cannonPos, AllBlocks.SCHEMATICANNON.get());
+        SchematicannonBlockEntity cannon = test.getBlockEntity(cannonPos, SchematicannonBlockEntity.class);
+        BlockPos source = new BlockPos(5, 1, 2);
+        test.setBlock(source.below(), Blocks.STONE);
+        test.setBlock(target.below(), Blocks.STONE);
+        test.setBlock(source, block);
+        StructureTemplate template = new StructureTemplate();
+        template.fillFromWorld(test.getLevel(), test.absolutePos(source), new BlockPos(1, 1, 1), false, List.of());
+        var directory = CreatePaths.UPLOADED_SCHEMATICS_DIR.resolve(CreateEmc.ID + "_test");
+        try {
+            Files.createDirectories(directory);
+            NbtIo.writeCompressed(template.save(new CompoundTag()), directory.resolve(filename));
+        } catch (IOException exception) {
+            throw new UncheckedIOException(exception);
+        }
+        ItemStack blueprint = SchematicItem.create(test.getLevel(), filename, directory.getFileName().toString());
+        blueprint.set(AllDataComponents.SCHEMATIC_DEPLOYED, true);
+        blueprint.set(AllDataComponents.SCHEMATIC_ANCHOR, test.absolutePos(target));
+        cannon.inventory.setStackInSlot(0, blueprint);
+        return cannon;
     }
 
     public static void checklistDeductsStoredBaseIngredients(GameTestHelper test) {
@@ -400,27 +479,8 @@ public final class CrateGameTests {
         Knowledge.learn(test.getLevel(), crateOwner, Set.of(plank));
         long unit = Knowledge.value(plank);
         crate.insertEmc(unit * 2, EmcAction.EXECUTE);
-        BlockPos cannonPos = CRATE.east();
-        test.setBlock(cannonPos, AllBlocks.SCHEMATICANNON.get());
-        SchematicannonBlockEntity cannon = test.getBlockEntity(cannonPos, SchematicannonBlockEntity.class);
-        BlockPos source = new BlockPos(5, 1, 2);
         BlockPos target = new BlockPos(5, 1, 5);
-        test.setBlock(source.below(), Blocks.STONE);
-        test.setBlock(target.below(), Blocks.STONE);
-        test.setBlock(source, Blocks.OAK_PRESSURE_PLATE);
-        StructureTemplate template = new StructureTemplate();
-        template.fillFromWorld(test.getLevel(), test.absolutePos(source), new BlockPos(1, 1, 1), false, List.of());
-        var directory = CreatePaths.UPLOADED_SCHEMATICS_DIR.resolve(CreateEmc.ID + "_test");
-        try {
-            Files.createDirectories(directory);
-            NbtIo.writeCompressed(template.save(new CompoundTag()), directory.resolve("pressure_plate.nbt"));
-        } catch (IOException exception) {
-            throw new UncheckedIOException(exception);
-        }
-        ItemStack blueprint = SchematicItem.create(test.getLevel(), "pressure_plate.nbt", directory.getFileName().toString());
-        blueprint.set(AllDataComponents.SCHEMATIC_DEPLOYED, true);
-        blueprint.set(AllDataComponents.SCHEMATIC_ANCHOR, test.absolutePos(target));
-        cannon.inventory.setStackInSlot(0, blueprint);
+        var cannon = loadBlueprint(test, target, Blocks.OAK_PRESSURE_PLATE, "pressure_plate.nbt");
 
         test.runAfterDelay(5, () -> {
             test.assertTrue(cannon.printer.isLoaded(), "Cannon must load the blueprint");

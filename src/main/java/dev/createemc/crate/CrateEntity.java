@@ -24,11 +24,13 @@ import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Containers;
+import net.minecraft.world.ItemStackWithSlot;
 import net.minecraft.world.MenuProvider;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -111,8 +113,6 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
                 && level.getBlockEntity(worldPosition.relative(direction)) instanceof SchematicannonBlockEntity) return physical;
         return automation;
     }
-
-    public boolean ownsHandler(ResourceHandler<ItemResource> handler) { return handler == physical || handler == automation; }
 
     public boolean canUse(Player player) {
         return !isRemoved() && player.level() == level && player.isWithinBlockInteractionRange(worldPosition, 4)
@@ -233,6 +233,11 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
 
     private record Exchange(long unitCost, int count) {}
 
+    public boolean exchangeGunpowder() {
+        Exchange fuel = exchange(new ItemStack(Items.GUNPOWDER), 1);
+        return fuel != null && pay(fuel.unitCost());
+    }
+
     private Exchange exchange(ItemStack target, int requested) {
         if (target.isEmpty() || requested <= 0 || isRemoved() || !(level instanceof ServerLevel)) return null;
         ItemInfo item = ItemInfo.fromStack(target);
@@ -315,13 +320,11 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         super.saveAdditional(output);
         var inventory = output.child("Items");
         inventory.putInt("Size", SLOTS);
-        var entries = inventory.childrenList("Items");
+        var entries = inventory.list("Items", ItemStackWithSlot.CODEC);
         for (int slot = 0; slot < SLOTS; slot++) {
             ItemStack stack = slots.stack(slot);
             if (stack.isEmpty()) continue;
-            var entry = entries.addChild();
-            entry.putInt("Slot", slot);
-            entry.store(ItemStack.MAP_CODEC, stack);
+            entries.add(new ItemStackWithSlot(slot, stack));
         }
         output.storeNullable("Owner", UUIDUtil.CODEC, owner);
         output.putLong("Buffer", buffer);
@@ -333,10 +336,10 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         var inventory = input.childOrEmpty("Items");
         boolean legacy = inventory.getIntOr("Size", SLOTS) == LEGACY_STORAGE + 3;
         for (int slot = 0; slot < SLOTS; slot++) slots.restore(slot, ItemStack.EMPTY);
-        for (ValueInput entry : inventory.childrenListOrEmpty("Items")) {
-            int slot = entry.getIntOr("Slot", -1);
+        for (var entry : inventory.listOrEmpty("Items", ItemStackWithSlot.CODEC)) {
+            int slot = entry.slot();
             if (legacy && slot >= LEGACY_STORAGE && slot < LEGACY_STORAGE + 3) slot += STORAGE - LEGACY_STORAGE;
-            if (slot >= 0 && slot < SLOTS) slots.restore(slot, entry.read(ItemStack.MAP_CODEC).orElse(ItemStack.EMPTY));
+            if (slot >= 0 && slot < SLOTS) slots.restore(slot, entry.stack());
         }
         owner = input.read("Owner", UUIDUtil.CODEC).orElse(null);
         buffer = Math.max(0, input.getLongOr("Buffer", 0));
