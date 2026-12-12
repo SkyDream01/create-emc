@@ -78,7 +78,7 @@
   "create_emc.ponder.energy_fluid_tank.text_5": "让机械泵反向输送流体，为星充能。此时样品会被忽略，只有回收价大于零的流体才能进入。",
   "create_emc.ponder.energy_motor.header": "用能量马达补足动力",
   "create_emc.ponder.energy_motor.text_1": "放入已充能的卡莱恩能量之星。若不装星，就要让反物质继电器或能量收集器紧贴马达的一面。",
-  "create_emc.ponder.energy_motor.text_2": "点击加减按钮，在 1～256 RPM 之间调速。按住 Shift 每次调整 16 RPM。轴空转时不消耗 EMC。",
+  "create_emc.ponder.energy_motor.text_2": "对准侧面面板长按右键，或在菜单内拖动滑条。上下两排切换旋向，转速为 1～256 RPM。空转不耗能。",
   "create_emc.ponder.energy_motor.text_3": "接入磨石。马达只承担其他动力源无法满足的负载，每承担 1,024 SU，每刻消耗 1 EMC。",
   "create_emc.ponder.energy_motor.text_4": "取出能量之星，马达就会停转。它无法使用你的个人 EMC。",
   "create_emc.ponder.energy_motor.text_5": "把有电的反物质继电器紧贴马达放置，磨石就会重新运转。马达按需从继电器取能。",

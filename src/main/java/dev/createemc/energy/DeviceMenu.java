@@ -86,7 +86,7 @@ public final class DeviceMenu extends AbstractContainerMenu {
         data.set(9, device.exports() ? 1 : 0);
         if (device instanceof RotaryEntity rotary) {
             put(4, rotary.work);
-            data.set(10, rotary.motor ? rotary.rpm : Math.round(Math.abs(rotary.getTheoreticalSpeed())));
+            data.set(10, rotary.motor ? rotary.rpm() : Math.round(Math.abs(rotary.getTheoreticalSpeed())));
         } else if (device instanceof TankEntity tank) {
             var fluid = tank.displayFluid();
             put(4, fluid.getAmount());
@@ -98,7 +98,7 @@ public final class DeviceMenu extends AbstractContainerMenu {
     long work() { return read(4); }
     EnergyStore.Status status() { return EnergyStore.Status.values()[data.get(8)]; }
     boolean exporting() { return data.get(9) != 0; }
-    int setting() { return data.get(10) & 65535; }
+    int setting() { return kind == Kind.MOTOR ? (short) data.get(10) : data.get(10) & 65535; }
 
     @Override public void broadcastChanges() {
         update();
@@ -115,10 +115,8 @@ public final class DeviceMenu extends AbstractContainerMenu {
     @Override public boolean clickMenuButton(Player player, int button) {
         if (!stillValid(player)) return false;
         if (device instanceof TankEntity tank && button == 0) return tank.toggle();
-        if (device instanceof RotaryEntity rotary && rotary.motor && button >= 1 && button <= 4) {
-            int delta = button <= 2 ? 1 : 16;
-            rotary.rpm = Math.clamp(rotary.rpm + (button % 2 == 1 ? -delta : delta), 1, 256);
-            rotary.setChanged();
+        if (device instanceof RotaryEntity rotary && rotary.motor && button >= 1 && button <= 512) {
+            rotary.speedSetting.setValue(button <= 256 ? button : 256 - button);
             return true;
         }
         return false;

@@ -2,6 +2,7 @@ package dev.createemc.ponder;
 
 import com.simibubi.create.content.fluids.tank.FluidTankBlockEntity;
 import com.simibubi.create.foundation.ponder.CreateSceneBuilder;
+import dev.createemc.energy.TankEntity;
 import moze_intel.projecte.gameObjs.registries.PEItems;
 import net.createmod.catnip.math.Pointing;
 import net.createmod.ponder.api.scene.SceneBuilder;
@@ -47,7 +48,11 @@ final class EnergyScenes {
         scene.overlay().showControls(util.vector().topOf(tank), Pointing.DOWN, 60)
                 .withItem(Items.LAVA_BUCKET.getDefaultInstance());
         explain(scene, util, tank, "Select Condense and insert a fluid sample. The container and its contents stay intact.");
-        scene.idle(115);
+        for (int step = 1; step <= 8; step++) {
+            showLava(scene, tank, step * 1000);
+            scene.idle(8);
+        }
+        scene.idle(51);
 
         scene.world().showSection(util.select().fromTo(pump, reservoir), Direction.DOWN);
         scene.idle(10);
@@ -62,6 +67,7 @@ final class EnergyScenes {
         scene.world().setKineticSpeed(drive, 0);
         scene.world().setKineticSpeed(util.select().position(pump), 0);
         scene.overlay().showControls(util.vector().topOf(tank), Pointing.DOWN, 45).rightClick();
+        showLava(scene, tank, 0);
         explain(scene, util, tank, "Switch to Recycle. Any remaining fluid must be refunded in full before the mode can change.");
         scene.idle(115);
 
@@ -73,6 +79,16 @@ final class EnergyScenes {
         scene.effects().indicateSuccess(tank);
         scene.idle(55);
         scene.markAsFinished();
+    }
+
+    private static void showLava(CreateSceneBuilder scene, BlockPos pos, int amount) {
+        scene.world().modifyBlockEntity(pos, TankEntity.class, tank -> {
+            var registries = tank.getLevel().registryAccess();
+            var tag = tank.getUpdateTag(registries);
+            if (amount == 0) tag.remove("Fluid");
+            else tag.put("Fluid", new FluidStack(Fluids.LAVA, amount).save(registries));
+            tank.loadWithComponents(tag, registries);
+        });
     }
 
     private static void pumpLava(CreateSceneBuilder scene, BlockPos tank, boolean fill) {
@@ -100,7 +116,7 @@ final class EnergyScenes {
         scene.world().showSection(util.select().position(shaft), Direction.DOWN);
         scene.world().setKineticSpeed(network, 16);
         scene.idle(10);
-        explain(scene, util, shaft, "Set the speed from 1 to 256 RPM. Hold Shift while pressing + or − to change it by 16 RPM. An idle shaft costs nothing.");
+        explain(scene, util, motor, "Hold right-click on the side panel or drag the sliders in the menu. Choose a direction and 1–256 RPM. An idle shaft costs nothing.");
         scene.idle(45);
         scene.world().setKineticSpeed(network, 64);
         scene.effects().rotationSpeedIndicator(shaft);

@@ -1,6 +1,15 @@
 package dev.createemc.energy;
 
 import com.simibubi.create.content.kinetics.base.GeneratingKineticBlockEntity;
+import com.simibubi.create.content.kinetics.motor.KineticScrollValueBehaviour;
+import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
+import com.simibubi.create.foundation.blockEntity.behaviour.ValueBoxTransform;
+import java.util.List;
+import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.item.ItemStack;
+import net.neoforged.neoforge.common.Tags;
 import dev.createemc.CreateEmc;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
@@ -12,7 +21,7 @@ import static dev.createemc.energy.EnergyStore.*;
 public final class RotaryEntity extends GeneratingKineticBlockEntity implements Device {
     final boolean motor;
     private final EnergyStore energy = new EnergyStore(this, 1);
-    int rpm = 64;
+    KineticScrollValueBehaviour speedSetting;
     private int generated;
     long work;
 
@@ -21,16 +30,39 @@ public final class RotaryEntity extends GeneratingKineticBlockEntity implements 
         motor = state.is(CreateEmc.MOTOR.get());
     }
 
+    @Override public void addBehaviours(List<BlockEntityBehaviour> behaviours) {
+        super.addBehaviours(behaviours);
+        // SmartBlockEntity calls this before our constructor initializes motor.
+        if (!getBlockState().is(CreateEmc.MOTOR.get())) return;
+        speedSetting = new KineticScrollValueBehaviour(
+                Component.translatable("create.kinetics.creative_motor.rotation_speed"), this,
+                new ValueBoxTransform.Sided() {
+                    @Override protected Vec3 getSouthLocation() { return new Vec3(.5, .5, 1); }
+                    @Override protected boolean isSideActive(BlockState state, Direction side) {
+                        return side.getAxis() != state.getValue(DeviceBlock.FACING).getAxis();
+                    }
+                }) {
+            @Override public boolean bypassesInput(ItemStack held) {
+                return held.is(Tags.Items.TOOLS_WRENCH) || super.bypassesInput(held);
+            }
+        };
+        speedSetting.between(-256, 256);
+        speedSetting.value = 64;
+        behaviours.add(speedSetting);
+    }
+
+    int rpm() { return speedSetting.getValue(); }
+
     @Override public EnergyStore store() { return energy; }
     @Override public boolean exports() { return !motor; }
     @Override public float getGeneratedSpeed() { return generated; }
 
     long rating() {
-        return motor ? generated * 256_000L : Math.round(Math.abs(getTheoreticalSpeed()) * 64_000d);
+        return motor ? Math.abs(generated) * 256_000L : Math.round(Math.abs(getTheoreticalSpeed()) * 64_000d);
     }
 
     float capacityFor(long available) {
-        return lastCapacityProvided = generated == 0 ? 0 : (float) Math.min(available, rating()) / (1000 * generated);
+        return lastCapacityProvided = generated == 0 ? 0 : (float) Math.min(available, rating()) / (1000 * Math.abs(generated));
     }
 
     @Override public float calculateAddedStressCapacity() {
@@ -45,8 +77,9 @@ public final class RotaryEntity extends GeneratingKineticBlockEntity implements 
     @Override public void tick() {
         super.tick();
         if (level.isClientSide || isRemoved()) return;
-        int next = motor && energy.available(false) > 0 ? rpm : 0;
-        if (generated != next || (next > 0 && !hasNetwork())) {
+        int next = motor && energy.available(false) > 0 ? (int) convertToDirection(
+                rpm(), getBlockState().getValue(DeviceBlock.FACING)) : 0;
+        if (generated != next || (next != 0 && !hasNetwork())) {
             generated = next;
             updateGeneratedRotation();
         }
@@ -59,7 +92,7 @@ public final class RotaryEntity extends GeneratingKineticBlockEntity implements 
 
     @Override public void saveDevice(CompoundTag tag, HolderLookup.Provider registries) {
         energy.save(tag, registries);
-        tag.putInt("RPM", rpm);
+        if (motor) tag.putInt("ScrollValue", rpm());
     }
 
     @Override protected void write(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
@@ -71,7 +104,13 @@ public final class RotaryEntity extends GeneratingKineticBlockEntity implements 
     @Override protected void read(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
         super.read(tag, registries, clientPacket);
         energy.load(tag, registries);
-        rpm = tag.contains("RPM") ? Math.clamp(tag.getInt("RPM"), 1, 256) : 64;
-        generated = motor ? Math.clamp(tag.getInt("Generated"), 0, 256) : 0;
+        if (motor) {
+            // Legacy RPM was world-axis speed. Create expresses speed relative to the shaft face.
+            int setting = speedSetting.value;
+            if (!tag.contains("ScrollValue") && tag.contains("RPM"))
+                setting = (int) convertToDirection(tag.getInt("RPM"), getBlockState().getValue(DeviceBlock.FACING));
+            speedSetting.value = setting == 0 ? 64 : Math.clamp(setting, -256, 256);
+            generated = Math.clamp(tag.getInt("Generated"), -256, 256);
+        }
     }
 }

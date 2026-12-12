@@ -4,7 +4,10 @@ import com.simibubi.create.content.kinetics.base.DirectionalKineticBlock;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.ItemInteractionResult;
+import net.neoforged.neoforge.common.Tags;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
@@ -19,12 +22,24 @@ import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.phys.BlockHitResult;
 import java.util.List;
+import net.createmod.catnip.math.VoxelShaper;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
 
 public final class DeviceBlock extends DirectionalKineticBlock implements EntityBlock {
+    private static final VoxelShaper ROTARY = VoxelShaper.forDirectional(Shapes.or(
+            box(0, 0, 4, 16, 16, 16), box(2, 2, 3, 14, 14, 4),
+            box(4, 4, 2, 12, 12, 3), box(6, 6, 0, 10, 10, 2)), Direction.NORTH);
     private final boolean tank;
 
+    @Override protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
+        return tank ? Shapes.block() : ROTARY.get(state.getValue(FACING));
+    }
+
     public DeviceBlock(Properties properties, boolean tank) {
-        super(properties);
+        super(tank ? properties.noOcclusion() : properties);
         this.tank = tank;
     }
 
@@ -43,6 +58,25 @@ public final class DeviceBlock extends DirectionalKineticBlock implements Entity
             if (entity instanceof RotaryEntity rotary) rotary.tick();
             else if (!world.isClientSide && entity instanceof TankEntity fluid) fluid.tick();
         };
+    }
+
+    @Override protected ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos,
+                                                         Player player, InteractionHand hand, BlockHitResult hit) {
+        // Let the wrench run Create's normal rotation and kinetic network update.
+        if (!tank && stack.is(Tags.Items.TOOLS_WRENCH)) return ItemInteractionResult.SKIP_DEFAULT_BLOCK_INTERACTION;
+        return super.useItemOn(stack, state, level, pos, player, hand, hit);
+    }
+
+    @Override protected boolean areStatesKineticallyEquivalent(BlockState before, BlockState after) {
+        // A half shaft also changes neighbours when flipped along the same axis.
+        return super.areStatesKineticallyEquivalent(before, after)
+                && (tank || before.getValue(FACING) == after.getValue(FACING));
+    }
+
+    @Override public BlockState getRotatedBlockState(BlockState state, Direction face) {
+        Direction shaft = state.getValue(FACING);
+        if (!tank && shaft.getAxis() == face.getAxis()) return state.setValue(FACING, shaft.getOpposite());
+        return super.getRotatedBlockState(state, face);
     }
 
     @Override protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {

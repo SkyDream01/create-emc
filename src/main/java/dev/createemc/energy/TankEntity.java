@@ -1,6 +1,11 @@
 package dev.createemc.energy;
 
+import com.simibubi.create.api.equipment.goggles.IHaveGoggleInformation;
 import dev.createemc.CreateEmc;
+import java.util.List;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
+import net.minecraft.world.level.block.Block;
 import dev.createemc.tech.Rules;
 import moze_intel.projecte.utils.EMCHelper;
 import net.minecraft.core.BlockPos;
@@ -15,11 +20,12 @@ import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 
 import static dev.createemc.energy.EnergyStore.*;
 
-public final class TankEntity extends BlockEntity implements Device, IFluidHandler {
+public final class TankEntity extends BlockEntity implements Device, IFluidHandler, IHaveGoggleInformation {
     static final int CAPACITY = 8000;
     private final EnergyStore energy = new EnergyStore(this, 2);
     private boolean recycling;
     private FluidStack buffer = FluidStack.EMPTY;
+    private FluidStack lastSent = FluidStack.EMPTY;
     private FluidStack lastInput = FluidStack.EMPTY;
     private int inputTicks;
     private Status failure;
@@ -31,6 +37,21 @@ public final class TankEntity extends BlockEntity implements Device, IFluidHandl
     @Override public EnergyStore store() { return energy; }
     @Override public boolean exports() { return recycling; }
     FluidStack displayFluid() { return recycling ? lastInput : buffer; }
+
+    @Override public boolean addToGoggleTooltip(List<Component> tooltip, boolean sneaking) {
+        return containedFluidTooltip(tooltip, sneaking, this);
+    }
+
+    @Override public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
+        var tag = new CompoundTag();
+        if (!buffer.isEmpty()) tag.put("Fluid", buffer.save(registries));
+        tag.putBoolean("Recycle", recycling);
+        return tag;
+    }
+
+    @Override public ClientboundBlockEntityDataPacket getUpdatePacket() {
+        return ClientboundBlockEntityDataPacket.create(this);
+    }
 
     static FluidStack sample(ItemStack item) {
         return item.isEmpty() ? FluidStack.EMPTY :
@@ -79,6 +100,15 @@ public final class TankEntity extends BlockEntity implements Device, IFluidHandl
     }
 
     void tick() {
+        processFluid();
+        // Coalesce pipe operations and automatic refills into one visible level per tick.
+        if (lastSent.getAmount() != buffer.getAmount() || !FluidStack.isSameFluidSameComponents(lastSent, buffer)) {
+            lastSent = buffer.copy();
+            level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), Block.UPDATE_CLIENTS);
+        }
+    }
+
+    private void processFluid() {
         if (recycling) {
             if (inputTicks > 0 && --inputTicks == 0) lastInput = FluidStack.EMPTY;
             energy.status = energy.available(true) == 0 ? energy.blocked(true) : inputTicks > 0 ? Status.RECEIVING : Status.WAITING;
@@ -162,6 +192,7 @@ public final class TankEntity extends BlockEntity implements Device, IFluidHandl
         energy.load(tag, registries);
         recycling = tag.getBoolean("Recycle");
         buffer = FluidStack.parseOptional(registries, tag.getCompound("Fluid"));
+        lastSent = buffer.copy();
         failure = null;
     }
 }

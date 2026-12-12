@@ -62,6 +62,40 @@ public final class EnergyGameTests {
     }
 
     @GameTest(template = "crate_test")
+    public static void wrenchRotaryDevices(GameTestHelper test) {
+        var player = test.makeMockPlayer(GameType.SURVIVAL);
+        var hand = net.minecraft.world.InteractionHand.MAIN_HAND;
+        var wrench = com.simibubi.create.AllItems.WRENCH.asStack();
+        player.setItemInHand(hand, wrench);
+        var pos = test.absolutePos(POS);
+        for (var block : java.util.List.of(CreateEmc.MOTOR.get(), CreateEmc.COLLECTOR.get())) {
+            test.setBlock(POS, block.defaultBlockState().setValue(DeviceBlock.FACING, Direction.NORTH));
+            RotaryEntity rotary = test.getBlockEntity(POS);
+            install(rotary.store(), UNIT);
+            if (rotary.motor) {
+                rotary.speedSetting.setValue(-48);
+                test.assertTrue(rotary.speedSetting.bypassesInput(wrench), "Wrench takes priority over speed setting");
+            }
+            for (var face : java.util.List.of(Direction.UP, Direction.EAST, Direction.SOUTH)) {
+                var hit = new net.minecraft.world.phys.BlockHitResult(pos.getCenter(), face, pos, false);
+                var state = test.getLevel().getBlockState(pos);
+                var before = state.getValue(DeviceBlock.FACING);
+                test.assertTrue(state.useItemOn(wrench, test.getLevel(), player, hand, hit)
+                        == net.minecraft.world.ItemInteractionResult.SKIP_DEFAULT_BLOCK_INTERACTION, "Bypass device menu");
+                wrench.getItem().useOn(new net.minecraft.world.item.context.UseOnContext(player, hand, hit));
+                var next = test.getLevel().getBlockState(pos);
+                var expected = before.getAxis() == face.getAxis() ? before.getOpposite() : before.getClockWise(face.getAxis());
+                test.assertTrue(next.getValue(DeviceBlock.FACING) == expected
+                        && block.hasShaftTowards(test.getLevel(), pos, next, expected)
+                        && !block.hasShaftTowards(test.getLevel(), pos, next, before), "Shaft turns with wrench");
+                test.assertTrue(test.getLevel().getBlockEntity(pos) == rotary && rotary.store().starBalance() == UNIT
+                        && (!rotary.motor || rotary.rpm() == -48), "Keep inventory and speed");
+            }
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
     public static void tankSettlement(GameTestHelper test) {
         test.setBlock(POS, CreateEmc.TANK.get());
         TankEntity tank = test.getBlockEntity(POS);
@@ -74,8 +108,16 @@ public final class EnergyGameTests {
             sample.set(new ItemStack(Items.LAVA_BUCKET));
             install(energy, 1000 * UNIT);
             tank.tick();
+            var registries = test.getLevel().registryAccess();
+            var view = new TankEntity(tank.getBlockPos(), tank.getBlockState());
+            var update = tank.getUpdateTag(registries);
+            view.loadWithComponents(update, registries);
+            test.assertTrue(!update.contains("Items") && view.getFluidInTank(0).getAmount() == 1000
+                    && view.getFluidInTank(0).getFluid() == Fluids.LAVA, "Window syncs only stored fluid");
             test.assertTrue(pipe.drain(750, SIMULATE).getAmount() == 750 && energy.starBalance() == 0, "Paid generation");
             test.assertTrue(pipe.drain(750, EXECUTE).getAmount() == 750 && sample.getItem().is(Items.LAVA_BUCKET), "Sample intact");
+            view.loadWithComponents(tank.getUpdateTag(registries), registries);
+            test.assertTrue(view.getFluidInTank(0).getAmount() == 250, "Window follows draining");
             menu.setCarried(new ItemStack(Items.STONE));
             menu.clicked(1, 0, net.minecraft.world.inventory.ClickType.PICKUP, player);
             test.assertTrue(pipe.getFluidInTank(0).getAmount() == 250 && energy.starBalance() == 0, "Rejected swap is inert");
@@ -119,6 +161,33 @@ public final class EnergyGameTests {
         test.assertTrue(!tank.toggle() && tank.store().status == Status.UNKNOWN_RESIDUE
                 && tank.getFluidInTank(0).getAmount() == 250 && sample.getItem().is(Items.WATER_BUCKET), "Unknown refund");
         test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void flipLiveMotor(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.MOTOR.get().defaultBlockState().setValue(DeviceBlock.FACING, Direction.NORTH));
+        var shaft = AllBlocks.SHAFT.getDefaultState().setValue(
+                net.minecraft.world.level.block.state.properties.BlockStateProperties.AXIS, Direction.Axis.Z);
+        test.setBlock(POS.north(), shaft);
+        test.setBlock(POS.south(), shaft);
+        RotaryEntity motor = test.getBlockEntity(POS);
+        KineticBlockEntity north = test.getBlockEntity(POS.north());
+        KineticBlockEntity south = test.getBlockEntity(POS.south());
+        install(motor.store(), UNIT);
+        test.runAfterDelay(6, () -> {
+            test.assertTrue(north.getSpeed() == -64 && south.getSpeed() == 0, "Drive only north shaft");
+            var player = test.makeMockPlayer(GameType.SURVIVAL);
+            var hand = net.minecraft.world.InteractionHand.MAIN_HAND;
+            var wrench = com.simibubi.create.AllItems.WRENCH.asStack();
+            player.setItemInHand(hand, wrench);
+            var pos = motor.getBlockPos();
+            var hit = new net.minecraft.world.phys.BlockHitResult(pos.getCenter(), Direction.SOUTH, pos, false);
+            wrench.getItem().useOn(new net.minecraft.world.item.context.UseOnContext(player, hand, hit));
+        });
+        test.runAfterDelay(12, () -> {
+            test.assertTrue(north.getSpeed() == 0 && south.getSpeed() == 64, "Disconnect north and drive south");
+            test.succeed();
+        });
     }
 
     @GameTest(template = "crate_test")
@@ -184,7 +253,7 @@ public final class EnergyGameTests {
         relay = test.getBlockEntity(POS.east());
         relay.insertEmc(5, EmcAction.EXECUTE);
         motor.tick();
-        test.assertTrue(motor.getGeneratedSpeed() == 64 && relay.getStoredEmc() == 5, "Idle motor cannot drain relay");
+        test.assertTrue(Math.abs(motor.getGeneratedSpeed()) == 64 && relay.getStoredEmc() == 5, "Idle motor cannot drain relay");
         for (int i = 0; i < 4; i++) energy.change(-UNIT / 4);
         test.assertTrue(relay.getStoredEmc() == 4 && energy.starBalance() == 0, "Direct fractional payment");
         test.setBlock(POS.east(), PEBlocks.COLLECTOR_MK3.getBlock());
@@ -232,11 +301,38 @@ public final class EnergyGameTests {
         test.succeed();
     }
 
+    @GameTest(template = "crate_test")
+    public static void motorSpeedControls(GameTestHelper test) {
+        var motor = rotary(test, POS, true, 256);
+        var player = test.makeMockPlayer(GameType.SURVIVAL);
+        player.setPos(motor.getBlockPos().getCenter());
+        var menu = motor.createMenu(1, player.getInventory(), player);
+        float forward = motor.getGeneratedSpeed();
+        test.assertTrue(menu.clickMenuButton(player, 512) && motor.rpm() == -256, "Reverse at full speed");
+        motor.tick();
+        test.assertTrue(motor.getGeneratedSpeed() == -forward && motor.rating() == 65_536_000L,
+                "Direction must not change rated capacity");
+        test.assertTrue(!menu.clickMenuButton(player, 513) && !menu.clickMenuButton(player, 0), "Invalid speed");
+        var registries = test.getLevel().registryAccess();
+        var saved = motor.saveWithoutMetadata(registries);
+        motor.speedSetting.setValue(1);
+        menu.broadcastChanges();
+        test.assertTrue(menu.setting() == 1, "External control updates open menu");
+        motor.loadWithComponents(saved, registries);
+        test.assertTrue(motor.rpm() == -256, "Reverse speed survives reload");
+        saved.remove("ScrollValue");
+        saved.putInt("RPM", 32);
+        motor.loadWithComponents(saved, registries);
+        motor.tick();
+        test.assertTrue(motor.getGeneratedSpeed() == 32, "Preserve legacy world rotation");
+        test.succeed();
+    }
+
     private static RotaryEntity rotary(GameTestHelper test, BlockPos pos, boolean motor, int rpm) {
         test.setBlock(pos, motor ? CreateEmc.MOTOR.get() : CreateEmc.COLLECTOR.get());
         RotaryEntity entity = test.getBlockEntity(pos);
         if (motor) {
-            entity.rpm = rpm;
+            entity.speedSetting.setValue(rpm);
             install(entity.store(), 64 * UNIT);
             entity.tick();
         } else {
@@ -255,8 +351,8 @@ public final class EnergyGameTests {
         test.setBlock(POS.east(), CreateEmc.MOTOR.get());
         RotaryEntity a = test.getBlockEntity(POS.west());
         RotaryEntity b = test.getBlockEntity(POS.east());
-        a.rpm = 16;
-        b.rpm = 48;
+        a.speedSetting.setValue(16);
+        b.speedSetting.setValue(48);
         a.tick();
         b.tick();
         test.setBlock(POS.above(), AllBlocks.SHAFT.get());

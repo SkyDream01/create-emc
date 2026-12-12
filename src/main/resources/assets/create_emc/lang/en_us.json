@@ -78,7 +78,7 @@
   "create_emc.ponder.energy_fluid_tank.text_5": "Reverse the pump to charge the star. The tank ignores the sample and accepts only fluids with a positive sell value.",
   "create_emc.ponder.energy_motor.header": "Powering a factory with the Energy Motor",
   "create_emc.ponder.energy_motor.text_1": "Insert a charged Klein Star. Without a star, the motor needs a ProjectE relay or energy collector touching one face.",
-  "create_emc.ponder.energy_motor.text_2": "Set the speed from 1 to 256 RPM. Hold Shift while pressing + or − to change it by 16 RPM. An idle shaft costs nothing.",
+  "create_emc.ponder.energy_motor.text_2": "Hold right-click on the side panel or drag the sliders in the menu. Choose a direction and 1–256 RPM. An idle shaft costs nothing.",
   "create_emc.ponder.energy_motor.text_3": "Connect a machine. The motor pays only for the load other sources cannot cover. Every 1,024 SU costs 1 EMC per tick.",
   "create_emc.ponder.energy_motor.text_4": "Remove the star and the motor stops. It cannot draw from your personal EMC.",
   "create_emc.ponder.energy_motor.text_5": "Place a charged relay against the motor to restart it. The motor draws directly from the relay as needed.",

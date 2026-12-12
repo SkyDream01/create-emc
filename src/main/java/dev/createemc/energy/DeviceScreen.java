@@ -13,6 +13,7 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
+import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.fluids.FluidStack;
 
 @EventBusSubscriber(modid = CreateEmc.ID, value = Dist.CLIENT)
@@ -22,6 +23,11 @@ public final class DeviceScreen extends AbstractContainerScreen<DeviceMenu> {
 
     @SubscribeEvent public static void register(RegisterMenuScreensEvent event) {
         event.register(CreateEmc.DEVICE_MENU.get(), DeviceScreen::new);
+    }
+
+    @SubscribeEvent public static void renderers(EntityRenderersEvent.RegisterRenderers event) {
+        event.registerBlockEntityRenderer(CreateEmc.TANK_ENTITY.get(), context -> new TankRenderer());
+        event.registerBlockEntityRenderer(CreateEmc.ROTARY_ENTITY.get(), RotaryRenderer::new);
     }
 
     public DeviceScreen(DeviceMenu menu, Inventory inventory, Component title) {
@@ -41,12 +47,77 @@ public final class DeviceScreen extends AbstractContainerScreen<DeviceMenu> {
         if (menu.kind == DeviceMenu.Kind.TANK) {
             mode = addRenderableWidget(Button.builder(Component.empty(), b -> send(0))
                     .bounds(leftPos + 10, topPos + 29, 71, 20).build());
-        } else if (menu.kind == DeviceMenu.Kind.MOTOR) {
-            for (int i = 1; i <= 2; i++) {
-                int id = i;
-                addRenderableWidget(Button.builder(Component.literal(i == 1 ? "−" : "+"),
-                        b -> send(hasShiftDown() ? id + 2 : id))
-                        .bounds(leftPos + (i == 1 ? 10 : 86), topPos + 29, 20, 20).build());
+        }
+    }
+
+    private int dragging;
+
+    private int sliderValue(double x, double y) {
+        int magnitude = Math.clamp(Math.round((x - leftPos - 22) * 256 / 88), 1, 256);
+        return y < topPos + 39 ? -magnitude : magnitude;
+    }
+
+    private boolean overSpeed(double x, double y) {
+        return menu.kind == DeviceMenu.Kind.MOTOR && x >= leftPos + 9 && x < leftPos + 114
+                && y >= topPos + 26 && y < topPos + 52;
+    }
+
+    @Override public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
+        if (!overSpeed(x, y) || vertical == 0) return super.mouseScrolled(x, y, horizontal, vertical);
+        int rpm = dragging == 0 ? menu.setting() : dragging;
+        int magnitude = Math.clamp(Math.abs(rpm) + (vertical > 0 ? 1 : -1), 1, 256);
+        int next = rpm < 0 ? -magnitude : magnitude;
+        if (dragging != 0) dragging = next;
+        else if (rpm != next) setSpeed(next);
+        return true;
+    }
+
+    private void setSpeed(int rpm) {
+        send(rpm > 0 ? rpm : 256 - rpm);
+    }
+
+    @Override public boolean mouseClicked(double x, double y, int button) {
+        if (button == 0 && overSpeed(x, y)) {
+            dragging = sliderValue(x, y);
+            return true;
+        }
+        return super.mouseClicked(x, y, button);
+    }
+
+    @Override public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
+        if (button == 0 && dragging != 0) {
+            dragging = sliderValue(x, y);
+            return true;
+        }
+        return super.mouseDragged(x, y, button, dx, dy);
+    }
+
+    @Override public boolean mouseReleased(double x, double y, int button) {
+        if (button == 0 && dragging != 0) {
+            if (dragging != menu.setting()) setSpeed(dragging);
+            dragging = 0;
+            return true;
+        }
+        return super.mouseReleased(x, y, button);
+    }
+
+    private void drawSpeed(GuiGraphics g, int rpm) {
+        for (int row = 0; row < 2; row++) {
+            int y = 32 + row * 13;
+            boolean active = (rpm < 0) == (row == 0);
+            g.drawString(font, row == 0 ? "⟳" : "⟲", 10, y - 4, 0xff423831, false);
+            g.fill(19, y - 4, 114, y + 5, 0xff756f66);
+            g.fill(20, y - 3, 113, y + 4, 0xff263737);
+            int knob = 22 + Math.round(Math.abs(rpm) * 88f / 256);
+            if (active) g.fill(22, y - 1, knob, y + 2, 0xff75c7c1);
+            for (int i = 0; i <= 8; i++) {
+                int x = 22 + 11 * i;
+                g.fill(x, y - 2, x + 1, y + 3, 0xffaaa597);
+            }
+            if (active) {
+                g.fill(knob - 3, y - 5, knob + 4, y + 6, 0xff493423);
+                g.fill(knob - 2, y - 4, knob + 3, y + 5, 0xffffce69);
+                g.fill(knob, y - 2, knob + 1, y + 3, 0xff936432);
             }
         }
     }
@@ -88,9 +159,12 @@ public final class DeviceScreen extends AbstractContainerScreen<DeviceMenu> {
             g.drawString(font, label(menu.exporting() ? "ignored" : "sample"), 120, 73, 0xffeeeeee, false);
         } else {
             boolean motor = menu.kind == DeviceMenu.Kind.MOTOR;
-            String speed = menu.setting() + " RPM";
-            g.drawString(font, speed, 58 - font.width(speed) / 2, 35, 0xff312e29, false);
-            String load = number.format(menu.work() / 1000d) + " / " + number.format(menu.setting() * (motor ? 256 : 64)) + " SU";
+            int rpm = dragging == 0 ? menu.setting() : dragging;
+            if (motor) drawSpeed(g, rpm);
+            String speed = rpm + " RPM";
+            if (motor) g.drawString(font, speed, 205 - font.width(speed), 73, 0xffffce69, false);
+            else g.drawString(font, speed, 58 - font.width(speed) / 2, 35, 0xff312e29, false);
+            String load = number.format(menu.work() / 1000d) + " / " + number.format(Math.abs(rpm) * (motor ? 256 : 64)) + " SU";
             g.drawString(font, load, 13, 61, 0xffc1ebe9, false);
             String rate = (motor ? "−" : "+") + number.format((double) menu.work() / EnergyStore.UNIT);
             g.drawString(font, rate + " EMC/t", 13, 73, 0xffeeeeee, false);
