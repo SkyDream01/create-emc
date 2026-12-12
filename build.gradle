@@ -38,7 +38,7 @@ neoForge {
         }
         gameTestServer {
             type = 'gameTestServer'
-            gameDirectory = file('run/gametest')
+            gameDirectory = file(project.providers.gradleProperty('gameTestDir').getOrElse('run/gametest'))
             systemProperty 'neoforge.enabledGameTestNamespaces', 'create_emc'
         }
     }

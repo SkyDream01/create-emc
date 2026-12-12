@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    {
+      "item": "minecraft:book"
+    },
+    {
+      "item": "projecte:medium_covalence_dust"
+    },
+    {
+      "item": "create:deployer"
+    },
+    {
+      "item": "create:depot"
+    }
+  ],
+  "result": {
+    "id": "create_emc:deploy_book"
+  }
+}

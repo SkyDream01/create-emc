@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    {
+      "item": "minecraft:book"
+    },
+    {
+      "item": "projecte:low_covalence_dust"
+    },
+    {
+      "item": "create:encased_fan"
+    }
+  ],
+  "result": {
+    "id": "create_emc:fan_book"
+  }
+}

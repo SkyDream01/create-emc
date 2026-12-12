@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    {
+      "item": "minecraft:book"
+    },
+    {
+      "item": "projecte:medium_covalence_dust"
+    },
+    {
+      "item": "create:item_drain"
+    }
+  ],
+  "result": {
+    "id": "create_emc:drain_book"
+  }
+}

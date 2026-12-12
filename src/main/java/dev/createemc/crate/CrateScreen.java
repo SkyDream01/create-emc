@@ -1,6 +1,8 @@
 package dev.createemc.crate;
 
 import dev.createemc.CreateEmc;
+import dev.createemc.tech.Prices;
+import dev.createemc.tech.Tech;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
@@ -32,6 +34,24 @@ public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
     @SubscribeEvent
     public static void register(RegisterMenuScreensEvent event) {
         event.register(CreateEmc.CRATE_MENU.get(), CrateScreen::new);
+    }
+
+    @SubscribeEvent
+    public static void tooltip(net.neoforged.neoforge.event.entity.player.ItemTooltipEvent event) {
+        var stack = event.getItemStack();
+        if (stack.isEmpty() || event.getEntity() == null || !event.getEntity().level().isClientSide) return;
+        var item = moze_intel.projecte.api.ItemInfo.fromStack(stack);
+        var prices = Prices.client;
+        if (!prices.changed(item) || prices.value(item) == 0) return;
+        event.getToolTip().add(Component.translatable("create_emc.tech.price", Long.toString(prices.value(item)))
+                .withStyle(net.minecraft.ChatFormatting.AQUA));
+        event.getToolTip().add(Component.translatable("create_emc.tech.sell", Long.toString(prices.sell(stack)))
+                .withStyle(net.minecraft.ChatFormatting.GOLD));
+    }
+
+    @SubscribeEvent
+    public static void logout(net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) {
+        Prices.disconnect();
     }
 
     public CrateScreen(CrateMenu menu, Inventory inventory, Component title) {
@@ -88,6 +108,19 @@ public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
         updateControls();
         super.render(graphics, mouseX, mouseY, partialTick);
         renderTooltip(graphics, mouseX, mouseY);
+        if (mouseX >= leftPos + 39 && mouseX <= leftPos + 161 && mouseY >= topPos + 9 && mouseY <= topPos + 35) {
+            var lines = new java.util.ArrayList<Component>();
+            int mask = Prices.client.mask & ~Tech.ALL.bit();
+            lines.add(Component.translatable("create_emc.tech.progress", Integer.bitCount(mask), Tech.values().length - 1));
+            for (Tech tech : Tech.values()) {
+                if (tech == Tech.ALL) continue;
+                boolean known = (mask & tech.bit()) != 0;
+                lines.add(Component.literal(known ? "✓ " : "○ ").append(tech.title()).append(" · ")
+                        .append(Component.translatable("create_emc.tech." + tech.id()))
+                        .withStyle(known ? net.minecraft.ChatFormatting.GREEN : net.minecraft.ChatFormatting.GRAY));
+            }
+            graphics.renderComponentTooltip(font, lines, mouseX, mouseY);
+        }
         if (hoveredSlot == null || hoveredSlot.hasItem() || !menu.getCarried().isEmpty()) return;
         Component help = switch (hoveredSlot.index) {
             case CrateEntity.STAR -> label("star");
@@ -137,7 +170,8 @@ public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
     @Override protected void renderLabels(GuiGraphics graphics, int mouseX, int mouseY) {
         graphics.drawString(font, title, titleLabelX, titleLabelY, INK, false);
         graphics.drawString(font, playerInventoryTitle, inventoryLabelX, inventoryLabelY, INK, false);
-        graphics.drawCenteredString(font, "EMC", 100, 13, GOLD_LIGHT);
+        graphics.drawCenteredString(font, "EMC  ·  " + Integer.bitCount(Prices.client.mask & ~Tech.ALL.bit())
+                + "/" + (Tech.values().length - 1), 100, 13, GOLD_LIGHT);
         graphics.drawCenteredString(font, Long.toString(menu.availableEmc()), 100, 22, RIM_LIGHT);
     }
 

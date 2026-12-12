@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    {
+      "item": "minecraft:book"
+    },
+    {
+      "item": "projecte:medium_covalence_dust"
+    },
+    {
+      "item": "create:mechanical_mixer"
+    },
+    {
+      "item": "create:basin"
+    }
+  ],
+  "result": {
+    "id": "create_emc:mix_book"
+  }
+}

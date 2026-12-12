@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    {
+      "item": "minecraft:book"
+    },
+    {
+      "item": "projecte:low_covalence_dust"
+    },
+    {
+      "item": "create:millstone"
+    }
+  ],
+  "result": {
+    "id": "create_emc:mill_book"
+  }
+}

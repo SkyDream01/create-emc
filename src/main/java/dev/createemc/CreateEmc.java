@@ -1,6 +1,7 @@
 package dev.createemc;
 
 import com.simibubi.create.AllCreativeModeTabs;
+import dev.createemc.tech.*;
 import dev.createemc.crate.CrateBlock;
 import dev.createemc.crate.CrateEntity;
 import dev.createemc.crate.CrateMenu;
@@ -52,10 +53,18 @@ public final class CreateEmc {
                     .displayItems((parameters, output) -> {
                         output.accept(CRATE_ITEM.get());
                         output.accept(MODULE.get());
+                        for (Tech tech : Tech.values()) output.accept(tech.book.get());
                     })
                     .build());
 
-    public CreateEmc(IEventBus bus) {
+    public CreateEmc(IEventBus bus, net.neoforged.fml.ModContainer container) {
+        Tech.register(ITEMS);
+        container.registerConfig(net.neoforged.fml.config.ModConfig.Type.SERVER, Rules.SPEC);
+        bus.addListener(Prices::configChanged);
+        NeoForge.EVENT_BUS.addListener(Prices::reload);
+        NeoForge.EVENT_BUS.addListener(Prices::stopped);
+        NeoForge.EVENT_BUS.addListener(Prices::login);
+        NeoForge.EVENT_BUS.addListener(Prices::remap);
         BLOCKS.register(bus);
         ITEMS.register(bus);
         ENTITIES.register(bus);
@@ -72,7 +81,8 @@ public final class CreateEmc {
     }
 
     private void network(RegisterPayloadHandlersEvent event) {
-        event.registrar("3")
+        event.registrar("5")
+                .playToClient(Prices.Sync.TYPE, Prices.Sync.CODEC, (payload, context) -> payload.apply(context.player()))
                 .playToServer(SetTargetPayload.TYPE, SetTargetPayload.CODEC, (payload, context) -> {
                     if (context.player() instanceof ServerPlayer player && player.containerMenu instanceof CrateMenu menu
                             && menu.containerId == payload.containerId()) {

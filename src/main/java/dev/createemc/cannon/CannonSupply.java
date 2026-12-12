@@ -47,6 +47,7 @@ public final class CannonSupply {
         if (stock.shortages.isEmpty()) return new Shot(cannon, stock, null, null, null);
 
         Shot best = null;
+        Shot cheapest = null;
         int furthest = -1;
         for (CrateEntity crate : crates) {
             State state = stock.crates.get(crate);
@@ -65,34 +66,43 @@ public final class CannonSupply {
                 state = supplied;
                 fulfilled++;
             }
-            if (fulfilled == stock.shortages.size() && crate.canFit(state)) return new Shot(cannon, stock, crate, state, null);
+            if (fulfilled == stock.shortages.size() && crate.canFit(state)) {
+                if (cheapest == null || state.improvesOn(cheapest.plan)) cheapest = new Shot(cannon, stock, crate, state, null);
+                continue;
+            }
             if (fulfilled == stock.shortages.size()) fulfilled--;
             if (fulfilled > furthest) {
                 furthest = fulfilled;
                 best = new Shot(cannon, stock, null, null, stock.shortages.get(fulfilled).requirement);
             }
         }
-        return best;
+        return cheapest == null ? best : cheapest;
     }
 
-    public record Estimate(boolean crafting, BigInteger emc, Map<ItemInfo, Long> missing) {}
+    public record Estimate(boolean crafting, BigInteger emc, Map<ItemInfo, Long> missing,
+                           dev.createemc.tech.Prices prices, State plan) {}
 
     public static Estimate estimate(SchematicannonBlockEntity cannon, List<CrateEntity> crates, List<Demand> demands) {
-        if (cannon.hasCreativeCrate) return new Estimate(crates.stream().anyMatch(CrateEntity::hasModule), BigInteger.ZERO, Map.of());
+        if (cannon.hasCreativeCrate) return new Estimate(crates.stream().anyMatch(CrateEntity::hasModule), BigInteger.ZERO, Map.of(), null, null);
         Allocation stock = reserve(cannon, crates, demands);
-        boolean crafting = crates.stream().anyMatch(CrateEntity::hasModule);
         State best = null;
+        CrateEntity selected = null;
         for (CrateEntity crate : crates) {
-            if (crafting && !crate.hasModule()) continue;
             State state = stock.crates.get(crate);
             var planner = crate.planner();
             for (Demand demand : stock.shortages) {
                 State forecast = planner.acquire(state, demand.requirement.stack, units(demand), true);
                 if (forecast != null) state = forecast;
             }
-            if (state.improvesOn(best)) best = state;
+            if (best == null || state.missing().isEmpty() && !best.missing().isEmpty()
+                    || state.missing().isEmpty() == best.missing().isEmpty()
+                    && (crate.hasModule() == selected.hasModule() || state.missing().isEmpty()
+                    ? state.improvesOn(best) : crate.hasModule())) {
+                best = state;
+                selected = crate;
+            }
         }
-        return new Estimate(crafting, best.cost(), best.missing());
+        return new Estimate(selected.hasModule(), best.cost(), best.missing(), selected.prices(), best);
     }
 
     private static long units(Demand demand) {

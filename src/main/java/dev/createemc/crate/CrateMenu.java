@@ -1,7 +1,6 @@
 package dev.createemc.crate;
 
 import dev.createemc.CreateEmc;
-import dev.createemc.emc.Knowledge;
 import java.util.List;
 import moze_intel.projecte.api.ItemInfo;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -119,18 +118,32 @@ public final class CrateMenu extends AbstractContainerMenu {
             var plan = crate.previewCraft(target);
             if (plan == null) {
                 var info = ItemInfo.fromStack(target);
-                long exchange = Knowledge.exchangeValue(info);
-                summary = exchange == 0 ? previewText("no_recipe") : previewText(
+                long exchange = crate.prices().exchange(info);
+                var locked = crate.prices().missing(info);
+                summary = locked != null && exchange == 0 ? Component.translatable("create_emc.tech.missing", locked.title())
+                        : exchange == 0 ? previewText("no_recipe") : previewText(
                         crate.learning().test(info) ? "exchange_cost" : "exchange_unlearned", Long.toString(exchange));
             } else {
-                materials = plan.missing().entrySet().stream().map(entry -> {
-                    ItemInfo ingredient = entry.getKey();
-                    String status = Knowledge.value(ingredient) == 0 ? "no_emc"
-                            : Knowledge.exchangeValue(ingredient) == 0 ? "exact_variant" : "unlearned";
-                    return new CraftingPreviewPayload.Material(ingredient.createStack(), entry.getValue(), previewText(status));
-                }).toList();
+                var details = new java.util.ArrayList<CraftingPreviewPayload.Material>();
+                plan.missing().forEach((ingredient, amount) -> {
+                    String status = crate.prices().value(ingredient) == 0 ? "no_emc"
+                            : crate.prices().exchange(ingredient) == 0 ? "exact_variant" : "unlearned";
+                    var locked = crate.prices().missing(ingredient);
+                    details.add(new CraftingPreviewPayload.Material(ingredient.createStack(), amount,
+                            locked == null
+                            ? previewText(status) : Component.translatable("create_emc.tech.missing", locked.title())));
+                });
+                plan.materials().forEach((itemInfo, amount) -> {
+                    if (plan.missing().containsKey(itemInfo)) return;
+                    String kind = plan.bought().containsKey(itemInfo) ? "direct" : plan.made().containsKey(itemInfo) ? "made" : "stock";
+                    details.add(new CraftingPreviewPayload.Material(itemInfo.createStack(), amount, Component.translatable("create_emc.tech." + kind)));
+                });
+                if (plan.made().isEmpty() && plan.bought().containsKey(ItemInfo.fromStack(target)))
+                    details.add(new CraftingPreviewPayload.Material(target, 1, Component.translatable("create_emc.tech.direct")));
+                materials = details.stream().limit(4096).toList();
                 var cost = previewText("batch_cost", plan.cost().toString());
-                if (materials.isEmpty()) cost.append("\n").append(previewText("materials_ready"));
+                if (plan.fuel().signum() > 0) cost.append("\n").append(Component.translatable("create_emc.tech.fuel", plan.fuel().toString()));
+                else if (plan.missing().isEmpty()) cost.append("\n").append(previewText("materials_ready"));
                 summary = cost;
             }
         }

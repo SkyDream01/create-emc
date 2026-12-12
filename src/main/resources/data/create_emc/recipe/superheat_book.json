@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    {
+      "item": "minecraft:book"
+    },
+    {
+      "item": "projecte:high_covalence_dust"
+    },
+    {
+      "item": "create:blaze_burner"
+    },
+    {
+      "item": "create:blaze_cake"
+    }
+  ],
+  "result": {
+    "id": "create_emc:superheat_book"
+  }
+}

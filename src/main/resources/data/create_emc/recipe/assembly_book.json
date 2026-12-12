@@ -1,0 +1,26 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    {
+      "item": "minecraft:book"
+    },
+    {
+      "item": "projecte:high_covalence_dust"
+    },
+    {
+      "item": "create:deployer"
+    },
+    {
+      "item": "create:belt_connector"
+    },
+    {
+      "item": "create:mechanical_press"
+    },
+    {
+      "item": "create:spout"
+    }
+  ],
+  "result": {
+    "id": "create_emc:assembly_book"
+  }
+}

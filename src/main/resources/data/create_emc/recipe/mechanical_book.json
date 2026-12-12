@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    {
+      "item": "minecraft:book"
+    },
+    {
+      "item": "projecte:high_covalence_dust"
+    },
+    {
+      "item": "create:mechanical_crafter"
+    }
+  ],
+  "result": {
+    "id": "create_emc:mechanical_book"
+  }
+}
