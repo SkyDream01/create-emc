@@ -17,6 +17,9 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.ClientHooks;
 import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
+import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+import net.minecraft.world.item.ItemDisplayContext;
+import com.mojang.math.Axis;
 
 @EventBusSubscriber(modid = CreateEmc.ID, value = Dist.CLIENT)
 public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
@@ -25,6 +28,22 @@ public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
     private Button buyStack;
     private Button craft;
     private int craftState;
+
+    @SubscribeEvent
+    public static void renderers(EntityRenderersEvent.RegisterRenderers event) {
+        event.registerBlockEntityRenderer(CreateEmc.CRATE_ENTITY.get(), context ->
+                (crate, partialTick, pose, buffers, light, overlay) -> {
+                    var mark = crate.outputMark();
+                    if (mark.isEmpty()) return;
+                    pose.pushPose();
+                    pose.translate(.5, 1.01, .5);
+                    pose.mulPose(Axis.XP.rotationDegrees(-90));
+                    pose.scale(.44f, .44f, .04f);
+                    context.getItemRenderer().renderStatic(mark, ItemDisplayContext.GUI, light, overlay,
+                            pose, buffers, crate.getLevel(), 0);
+                    pose.popPose();
+                });
+    }
 
     @SubscribeEvent
     public static void register(RegisterMenuScreensEvent event) {
@@ -113,7 +132,9 @@ public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
             case CrateEntity.TARGET -> label("target_help");
             default -> null;
         };
-        if (help != null) graphics.renderTooltip(font, help, mouseX, mouseY);
+        if (hoveredSlot.index == CrateEntity.TARGET) {
+            graphics.renderComponentTooltip(font, java.util.List.of(help, label("mark_help")), mouseX, mouseY);
+        } else if (help != null) graphics.renderTooltip(font, help, mouseX, mouseY);
     }
 
     @Override protected void renderBg(GuiGraphics graphics, float tick, int mouseX, int mouseY) {

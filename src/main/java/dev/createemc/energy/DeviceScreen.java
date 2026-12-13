@@ -182,7 +182,8 @@ public final class DeviceScreen extends AbstractContainerScreen<DeviceMenu> {
             String speed = rpm + " RPM";
             if (motor) g.drawString(font, speed, 205 - font.width(speed), 73, GOLD, false);
             else g.drawString(font, speed, 58 - font.width(speed) / 2, 35, INK, false);
-            String load = number.format(menu.work() / 1000d) + " / " + number.format(Math.abs(rpm) * (motor ? 256 : 64)) + " SU";
+            String load = number.format((double) menu.work() / RotaryEntity.UNITS_PER_SU)
+                    + " / " + number.format(Math.abs(rpm) * RotaryEntity.suPerRpm(motor)) + " SU";
             g.drawString(font, load, 13, 61, ACCENT, false);
             String rate = (motor ? "−" : "+") + number.format((double) menu.work() / EnergyStore.UNIT);
             g.drawString(font, rate + " EMC/t", 13, 73, TEXT, false);

@@ -50,7 +50,7 @@ final class EnergyScenes {
         scene.world().setKineticSpeed(util.select().position(mixer), 64);
         scene.idle(16);
         scene.world().setBlock(heater, block.setValue(BlazeBurnerBlock.HEAT_LEVEL, BlazeBurnerBlock.HeatLevel.KINDLED), false);
-        explain(scene, util, basin, "Select Auto. A powered mixer uses EMC only while processing a heated recipe.");
+        explain(scene, util, basin, "Select Auto. The basin draws 16 EMC/t for heat or 32 EMC/t for superheat only while processing.");
         scene.idle(115);
         scene.world().setBlock(heater, block.setValue(BlazeBurnerBlock.HEAT_LEVEL, BlazeBurnerBlock.HeatLevel.SEETHING), false);
         explain(scene, util, heater, "Learn Superheating to unlock blue heat. Auto follows the last player who selected it.");
@@ -154,7 +154,7 @@ final class EnergyScenes {
 
         scene.world().showSection(util.select().position(mill), Direction.DOWN);
         scene.idle(10);
-        explain(scene, util, mill, "Connect a machine. The motor pays only for the load other sources cannot cover. Every 1,024 SU costs 1 EMC per tick.");
+        explain(scene, util, mill, "Connect a machine. The motor pays only for the load other sources cannot cover. Every 2,048 SU costs 3 EMC per tick.");
         scene.idle(115);
 
         scene.overlay().showControls(util.vector().blockSurface(motor, Direction.SOUTH), Pointing.UP, 50)
@@ -238,13 +238,13 @@ final class EnergyScenes {
         scene.idle(115);
 
         star(scene, util, collector);
-        explain(scene, util, collector, "Insert a Klein Star with room to charge. Every 1,024 SU of surplus stress collected yields 1 EMC per tick.");
+        explain(scene, util, collector, "Insert a Klein Star with room to charge. Every 2,048 SU of surplus stress collected yields 3 EMC per tick.");
         scene.idle(60);
         scene.effects().indicateSuccess(collector);
         scene.idle(55);
 
         scene.effects().rotationSpeedIndicator(shaft);
-        explain(scene, util, shaft, "A higher shaft speed raises the limit by 64 SU per RPM. Unused Energy Motor capacity never counts as surplus.");
+        explain(scene, util, shaft, "A higher shaft speed raises the limit by 128 SU per RPM. Unused Energy Motor capacity never counts as surplus.");
         scene.idle(115);
 
         scene.overlay().showControls(util.vector().topOf(collector), Pointing.DOWN, 55)

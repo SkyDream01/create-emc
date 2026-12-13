@@ -3,7 +3,9 @@ package dev.createemc.crate;
 import com.mojang.serialization.MapCodec;
 import dev.createemc.CreateEmc;
 import java.util.List;
+import moze_intel.projecte.api.ItemInfo;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -74,12 +76,32 @@ public final class CrateBlock extends BaseEntityBlock {
         if (!level.isClientSide && level.getBlockEntity(pos) instanceof CrateEntity crate && player instanceof ServerPlayer serverPlayer) {
             if (crate.canUse(player)) {
                 crate.claim(player);
-                serverPlayer.openMenu(crate);
+                ItemStack sample = player.getMainHandItem();
+                if (hitsMark(pos, hit) && (!sample.isEmpty() || !crate.outputMark().isEmpty())) {
+                    player.displayClientMessage(markOutput(crate, sample), true);
+                } else {
+                    serverPlayer.openMenu(crate);
+                }
             } else {
                 player.displayClientMessage(Component.translatable("create_emc.crate.owner_only"), true);
             }
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
+    }
+
+    private static boolean hitsMark(BlockPos pos, BlockHitResult hit) {
+        var point = hit.getLocation();
+        return hit.getDirection() == Direction.UP
+                && Math.abs(point.x - pos.getX() - .5) <= .25
+                && Math.abs(point.z - pos.getZ() - .5) <= .25;
+    }
+
+    private static Component markOutput(CrateEntity crate, ItemStack sample) {
+        if (!crate.setOutputMark(sample)) return Component.translatable("create_emc.crate.mark_invalid");
+        if (sample.isEmpty()) return Component.translatable("create_emc.crate.mark_clear");
+        boolean learned = crate.learning().test(ItemInfo.fromStack(sample));
+        return Component.translatable(learned ? "create_emc.crate.mark_set" : "create_emc.crate.mark_unlearned",
+                sample.getHoverName());
     }
 
     @Override protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState next, boolean moving) {

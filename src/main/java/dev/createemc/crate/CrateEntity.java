@@ -26,6 +26,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Containers;
 import net.minecraft.world.MenuProvider;
@@ -49,6 +50,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
     private static final int LEGACY_STORAGE = 27;
 
     private UUID owner;
+    private ItemStack outputMark = ItemStack.EMPTY;
     private final Map<ItemInfo, BigFraction> balances = new HashMap<>();
     private long buffer;
     private boolean running;
@@ -80,6 +82,18 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
 
     public ItemStackHandler slots() { return slots; }
     public ItemStack target() { return slots.getStackInSlot(TARGET); }
+    ItemStack outputMark() { return outputMark; }
+
+    public boolean setOutputMark(ItemStack sample) {
+        if (!(level instanceof ServerLevel server) || isRemoved()) return false;
+        if (!sample.isEmpty() && prices().exchange(ItemInfo.fromStack(sample)) <= 0) return false;
+        outputMark = sample.copyWithCount(1);
+        setChanged();
+        server.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), 2);
+        return true;
+    }
+
+    private ItemStack automationTarget() { return outputMark.isEmpty() ? target() : outputMark; }
     public boolean hasModule() { return slots.getStackInSlot(MODULE).is(CreateEmc.MODULE.get()); }
     public boolean running() { return running; }
     public int status() { return status; }
@@ -290,8 +304,19 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         }
     }
 
+    @Override public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
+        var tag = new CompoundTag();
+        tag.put("OutputMark", outputMark.saveOptional(registries));
+        return tag;
+    }
+
+    @Override public ClientboundBlockEntityDataPacket getUpdatePacket() {
+        return ClientboundBlockEntityDataPacket.create(this);
+    }
+
     @Override protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.saveAdditional(tag, registries);
+        tag.put("OutputMark", outputMark.saveOptional(registries));
         tag.put("Items", slots.serializeNBT(registries));
         if (owner != null) tag.putUUID("Owner", owner);
         ListTag credits = new ListTag();
@@ -309,6 +334,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
 
     @Override protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadAdditional(tag, registries);
+        outputMark = ItemStack.parseOptional(registries, tag.getCompound("OutputMark"));
         CompoundTag inventory = tag.getCompound("Items").copy();
         if (inventory.getInt("Size") == LEGACY_STORAGE + 3) {
             // The star, module and target followed the original 27 storage slots.
@@ -348,8 +374,10 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         @Override public ItemStack getStackInSlot(int slot) {
             if (isRemoved()) return ItemStack.EMPTY;
             if (slot < STORAGE) return slots.getStackInSlot(slot);
-            Exchange exchange = exchange(target(), target().getMaxStackSize());
-            return exchange == null ? ItemStack.EMPTY : target().copyWithCount(exchange.count());
+            if (!virtual || slot != STORAGE) return ItemStack.EMPTY;
+            ItemStack item = automationTarget();
+            Exchange exchange = exchange(item, item.getMaxStackSize());
+            return exchange == null ? ItemStack.EMPTY : item.copyWithCount(exchange.count());
         }
         @Override public ItemStack insertItem(int slot, ItemStack stack, boolean simulate) {
             return !isRemoved() && slot < STORAGE ? slots.insertItem(slot, stack, simulate) : stack;
@@ -357,9 +385,11 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         @Override public ItemStack extractItem(int slot, int amount, boolean simulate) {
             if (isRemoved()) return ItemStack.EMPTY;
             if (slot < STORAGE) return slots.extractItem(slot, amount, simulate);
-            Exchange exchange = exchange(target(), amount);
+            if (!virtual || slot != STORAGE) return ItemStack.EMPTY;
+            ItemStack item = automationTarget();
+            Exchange exchange = exchange(item, amount);
             if (exchange == null || (!simulate && !pay(exchange.unitCost() * exchange.count()))) return ItemStack.EMPTY;
-            return target().copyWithCount(exchange.count());
+            return item.copyWithCount(exchange.count());
         }
         @Override public int getSlotLimit(int slot) { return 64; }
         @Override public boolean isItemValid(int slot, ItemStack stack) { return slot < STORAGE; }

@@ -3,6 +3,7 @@ package dev.createemc.energy;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.content.kinetics.KineticNetwork;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
+import com.simibubi.create.content.processing.recipe.HeatCondition;
 import dev.createemc.CreateEmc;
 import dev.createemc.tech.FluidFixture;
 import dev.createemc.tech.Prices;
@@ -83,7 +84,7 @@ public final class EnergyGameTests {
     public static void heaterBasin(GameTestHelper test) {
         test.setBlock(POS, CreateEmc.HEATER.get());
         HeaterEntity heater = test.getBlockEntity(POS);
-        install(heater.store(), 100 * UNIT);
+        install(heater.store(), 1024 * UNIT);
         heater.select(java.util.UUID.randomUUID(), 1);
         test.setBlock(POS.above(), AllBlocks.BASIN.get());
         com.simibubi.create.content.processing.basin.BasinBlockEntity basin = test.getBlockEntity(POS.above());
@@ -94,7 +95,7 @@ public final class EnergyGameTests {
         test.assertTrue(com.simibubi.create.content.processing.basin.BasinRecipe.match(basin, recipe), "Cold start");
         test.assertTrue(!com.simibubi.create.content.processing.basin.BasinRecipe.apply(basin, recipe),
                 "Simulated heat cannot produce brass");
-        test.assertTrue(heater.store().starBalance() == 100 * UNIT, "No simulation charge");
+        test.assertTrue(heater.store().starBalance() == 1024 * UNIT, "No simulation charge");
         test.setBlock(POS.above(3), AllBlocks.MECHANICAL_MIXER.get());
         com.simibubi.create.content.kinetics.mixer.MechanicalMixerBlockEntity mixer = test.getBlockEntity(POS.above(3));
         test.onEachTick(() -> {
@@ -108,9 +109,27 @@ public final class EnergyGameTests {
         basin.notifyChangeOfContents();
         test.succeedWhen(() -> {
             test.assertTrue(basin.inputInventory.getStackInSlot(0).isEmpty(), "Mixer: " + mixer.getSpeed() + " running=" + mixer.running + " ticks=" + mixer.runningTicks + " processing=" + mixer.processingTicks + " emc=" + heater.store().starBalance() + " status=" + heater.store().status);
-            long used = 100 * UNIT - heater.store().starBalance();
-            test.assertTrue(used > 0 && used % heater.fuelRate(1) == 0, "Charge for actual mixing");
+            long used = 1024 * UNIT - heater.store().starBalance();
+            test.assertTrue(used > 0 && used % (16 * UNIT) == 0, "Charge for actual mixing");
         });
+    }
+
+    @GameTest(template = "crate_test")
+    public static void basinFixedRates(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.HEATER.get());
+        test.setBlock(POS.above(), AllBlocks.BASIN.get());
+        HeaterEntity heater = test.getBlockEntity(POS);
+        var player = java.util.UUID.randomUUID();
+        TechnologyData.get(test.getLevel()).unlock(player, Tech.SUPERHEAT);
+        heater.select(player, 3);
+        install(heater.store(), 32 * UNIT);
+        heater.tick();
+        test.assertTrue(heater.store().starBalance() == 32 * UNIT, "Manual superheat is free while idle");
+        test.assertTrue(heater.process(HeatCondition.HEATED) && heater.process(HeatCondition.HEATED),
+                "Repeated processing checks share a paid tick");
+        test.assertTrue(heater.rate == 32 * UNIT && heater.store().starBalance() == 0,
+                "Manual superheat costs 32 EMC even for a normal recipe");
+        test.succeed();
     }
 
     @GameTest(template = "crate_test")
@@ -118,8 +137,7 @@ public final class EnergyGameTests {
         test.setBlock(POS, CreateEmc.HEATER.get());
         HeaterEntity heater = test.getBlockEntity(POS);
         heater.select(java.util.UUID.randomUUID(), 1);
-        long cost = heater.fuelRate(1);
-        install(heater.store(), cost);
+        install(heater.store(), 16 * UNIT);
         test.setBlock(POS.above(), AllBlocks.BASIN.get());
         com.simibubi.create.content.processing.basin.BasinBlockEntity basin = test.getBlockEntity(POS.above());
         basin.inputInventory.setStackInSlot(0, Items.BRICK.getDefaultInstance());
@@ -136,11 +154,11 @@ public final class EnergyGameTests {
         test.runAtTickTime(50, () -> {
             test.assertTrue(heater.store().starBalance() == 0, "Press consumed one tick");
             test.assertTrue(!basin.inputInventory.getStackInSlot(0).isEmpty(), "No unpaid output");
-            heater.store().change(100 * UNIT);
+            heater.store().change(1024 * UNIT);
         });
         test.succeedWhen(() -> {
             test.assertTrue(basin.inputInventory.getStackInSlot(0).isEmpty(), "Press did not resume");
-            test.assertTrue(heater.store().starBalance() < 100 * UNIT, "Press resumed billing");
+            test.assertTrue(heater.store().starBalance() < 1024 * UNIT, "Press resumed billing");
         });
     }
 
@@ -219,18 +237,20 @@ public final class EnergyGameTests {
         test.setBlock(POS.east(), PEBlocks.RELAY.getBlock());
         var relay = (moze_intel.projecte.gameObjs.block_entities.RelayMK1BlockEntity)
                 test.getLevel().getBlockEntity(heater.getBlockPos().east());
-        relay.insertEmc(20, EmcAction.EXECUTE);
+        relay.insertEmc(48, EmcAction.EXECUTE);
         install(heater.store(), 0);
         heater.tick();
         test.assertTrue(heater.rate == 0, "Empty star does not fall back to relay");
         heater.store().slots.clearContent();
         long before = heater.store().available(false);
         heater.tick();
-        test.assertTrue(heater.rate == heater.fuelRate(1) && heater.rate > 0, "Default to normal heat");
-        test.assertTrue(heater.fuelRate(2) > 0, "Full technology can price blaze cake");
+        test.assertTrue(heater.rate == 16 * UNIT, "Default to normal heat");
         test.assertTrue(heater.store().available(false) == before - heater.rate, "Charge relay");
         test.assertTrue(com.simibubi.create.content.processing.basin.BasinBlockEntity.getHeatLevelOf(heater.getBlockState())
                 == com.simibubi.create.content.processing.burner.BlazeBurnerBlock.HeatLevel.KINDLED, "Expose heat to other readers");
+        heater.select(player, 3);
+        heater.tick();
+        test.assertTrue(heater.rate == 32 * UNIT && heater.store().available(false) == 0, "Fixed superheat rate");
         test.succeed();
     }
 
@@ -432,7 +452,7 @@ public final class EnergyGameTests {
         });
         test.runAfterDelay(8, () -> {
             test.assertTrue(collector.work > 0 && collector.store().starBalance() >= collector.work
-                    && collector.getOrCreateNetwork().getActualStressOf(collector) == collector.work / 1000f,
+                    && collector.getOrCreateNetwork().getActualStressOf(collector) == (float) collector.work / RotaryEntity.UNITS_PER_SU,
                     "Live collector work=" + collector.work + " speed=" + collector.getSpeed());
             test.succeed();
         });
@@ -522,7 +542,7 @@ public final class EnergyGameTests {
         float forward = motor.getGeneratedSpeed();
         test.assertTrue(menu.clickMenuButton(player, 512) && motor.rpm() == -256, "Reverse at full speed");
         motor.tick();
-        test.assertTrue(motor.getGeneratedSpeed() == -forward && motor.rating() == 65_536_000L,
+        test.assertTrue(motor.getGeneratedSpeed() == -forward && motor.rating() == 96 * UNIT,
                 "Direction must not change rated capacity");
         test.assertTrue(!menu.clickMenuButton(player, 513) && !menu.clickMenuButton(player, 0), "Invalid speed");
         var registries = test.getLevel().registryAccess();
@@ -558,7 +578,7 @@ public final class EnergyGameTests {
     public static void sharedRelay(GameTestHelper test) {
         test.setBlock(POS, PEBlocks.RELAY.getBlock());
         moze_intel.projecte.api.block_entity.BaseEmcBlockEntity relay = test.getBlockEntity(POS);
-        relay.insertEmc(4, EmcAction.EXECUTE);
+        relay.insertEmc(6, EmcAction.EXECUTE);
         test.setBlock(POS.west(), CreateEmc.MOTOR.get());
         test.setBlock(POS.east(), CreateEmc.MOTOR.get());
         RotaryEntity a = test.getBlockEntity(POS.west());
@@ -576,11 +596,36 @@ public final class EnergyGameTests {
         net.members.put(load, 5120f);
         NetworkSettlement.settle(net);
         test.assertTrue(a.work + b.work == 0 && a.store().status == Status.OVERLOAD
-                && relay.getStoredEmc() == 4, "Do not count the same relay twice");
+                && relay.getStoredEmc() == 6, "Do not count the same relay twice");
         net.members.put(load, 4096f);
         NetworkSettlement.settle(net);
-        test.assertTrue(a.work == UNIT && b.work == 3 * UNIT && relay.getStoredEmc() == 0,
+        test.assertTrue(a.work == 3 * UNIT / 2 && b.work == 9 * UNIT / 2 && relay.getStoredEmc() == 0,
                 "Shared relay pays exactly once");
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void fullLoadConversion(GameTestHelper test) {
+        var motor = rotary(test, POS, true, 64);
+        var collector = rotary(test, POS.above(), false, 128);
+        test.setBlock(POS.west(), AllBlocks.CREATIVE_MOTOR.get());
+        KineticBlockEntity source = test.getBlockEntity(POS.west());
+        source.initialize();
+        source.setSpeed(1);
+        var net = new KineticNetwork();
+        net.members.put(motor, 0f);
+        net.members.put(collector, 0f);
+        net.members.put(source, 16384f);
+        NetworkSettlement.settle(net);
+        test.assertTrue(motor.store().starBalance() == 40 * UNIT && collector.store().starBalance() == 0,
+                "16384 SU costs 24 EMC and motor capacity cannot be collected");
+
+        // Simulate the available output of a single steam engine without auxiliary loads.
+        net.members.put(source, 0f);
+        net.sources.put(source, 16384 / Math.abs(source.getGeneratedSpeed()));
+        NetworkSettlement.settle(net);
+        test.assertTrue(collector.store().starBalance() == 24 * UNIT && motor.work == 0,
+                "16384 SU from an external source returns 24 EMC");
         test.succeed();
     }
 
@@ -590,6 +635,8 @@ public final class EnergyGameTests {
         var b = rotary(test, POS.east(), true, 48);
         var c = rotary(test, POS.above(), false, 64);
         var d = rotary(test, POS.east().above(), false, 128);
+        test.assertTrue(c.rating() == 12 * UNIT && d.rating() == 24 * UNIT,
+                "64/128 RPM collectors cap at 8192/16384 SU");
         test.setBlock(POS.west(), AllBlocks.CREATIVE_MOTOR.get());
         KineticBlockEntity source = test.getBlockEntity(POS.west());
         source.initialize();
@@ -599,36 +646,36 @@ public final class EnergyGameTests {
         source.setSpeed(1);
         net.members.put(source, 2048f);
         NetworkSettlement.settle(net);
-        test.assertTrue(c.work == 2048000 && d.work == 4096000 && a.work + b.work == 0, "1:2 surplus");
+        test.assertTrue(c.work == 3 * UNIT && d.work == 6 * UNIT && a.work + b.work == 0, "1:2 surplus");
         install(d.store(), capacity());
         NetworkSettlement.settle(net);
-        test.assertTrue(c.work == 4096000 && d.work == 0, "Full collector excluded");
+        test.assertTrue(c.work == 9 * UNIT && d.work == 0, "Full collector excluded");
         net.members.put(source, 8192f);
         NetworkSettlement.settle(net);
         test.assertTrue(a.work + b.work + c.work + d.work == 0, "Production first");
         net.members.put(source, 12288f);
         NetworkSettlement.settle(net);
-        test.assertTrue(a.work == 1024000 && b.work == 3072000 && c.work + d.work == 0, "1:3 shortfall");
+        test.assertTrue(a.work == 3 * UNIT / 2 && b.work == 9 * UNIT / 2 && c.work + d.work == 0, "1:3 shortfall");
         net.members.put(source, 30000f);
         NetworkSettlement.settle(net);
-        test.assertTrue(a.store().status == Status.OVERLOAD && a.store().starBalance() == 63 * UNIT
-                && b.store().starBalance() == 61 * UNIT, "No charge on overload");
+        test.assertTrue(a.store().status == Status.OVERLOAD && a.store().starBalance() == 64 * UNIT - 3 * UNIT / 2
+                && b.store().starBalance() == 64 * UNIT - 9 * UNIT / 2, "No charge on overload");
         net.sources.remove(source);
         net.members.put(source, 0f);
         NetworkSettlement.settle(net);
         test.assertTrue(a.work + b.work + c.work + d.work == 0, "No motor harvesting");
         install(a.store(), UNIT / 2);
-        install(b.store(), 4 * UNIT);
+        install(b.store(), 6 * UNIT);
         net.members.put(source, 4096f);
         NetworkSettlement.settle(net);
-        test.assertTrue(a.work == UNIT / 2 && b.work == 7 * UNIT / 2, "Redistribute unpaid share");
+        test.assertTrue(a.work == UNIT / 2 && b.work == 11 * UNIT / 2, "Redistribute unpaid share");
         net.members.put(source, 2048f);
         NetworkSettlement.settle(net);
         test.assertTrue(a.work + b.work == 0 && a.store().status == Status.OVERLOAD, "Short of EMC");
         net.members.remove(b);
         net.sources.remove(b);
         net.members.remove(d);
-        install(a.store(), UNIT);
+        install(a.store(), 3 * UNIT / 2);
         install(c.store(), 0);
         var registry = test.getLevel().registryAccess();
         for (int i = 0; i < 4; i++) {
@@ -638,19 +685,19 @@ public final class EnergyGameTests {
             net.sources.put(source, 256 / Math.abs(source.getGeneratedSpeed()));
             NetworkSettlement.settle(net);
             net.sources.remove(source);
-            test.assertTrue(a.store().starBalance() == (3 - i) * UNIT / 4 && c.store().starBalance() == (i + 1) * UNIT / 4,
+            test.assertTrue(a.store().starBalance() == (3 - i) * 3 * UNIT / 8 && c.store().starBalance() == (i + 1) * 3 * UNIT / 8,
                     "Step " + i + " motor=" + a.store().starBalance() + " collector=" + c.store().starBalance()
                             + " speed=" + c.getTheoreticalSpeed() + " source=" + source.getGeneratedSpeed()
                             + " status=" + a.store().status);
             if (i == 1) {
                 a.loadWithComponents(a.saveWithoutMetadata(registry), registry);
                 c.loadWithComponents(c.saveWithoutMetadata(registry), registry);
-                test.assertTrue(a.store().starBalance() == UNIT / 2 && c.store().starBalance() == UNIT / 2, "Saved fractions");
+                test.assertTrue(a.store().starBalance() == 3 * UNIT / 4 && c.store().starBalance() == 3 * UNIT / 4, "Saved fractions");
                 // The synthetic network has no physical shaft to restore rotation on load.
                 c.setSpeed(64);
             }
         }
-        test.assertTrue(a.store().starBalance() == 0 && c.store().starBalance() == UNIT, "Quarter EMC across reload");
+        test.assertTrue(a.store().starBalance() == 0 && c.store().starBalance() == 3 * UNIT / 2, "Fractional EMC across reload");
         test.succeed();
     }
 }

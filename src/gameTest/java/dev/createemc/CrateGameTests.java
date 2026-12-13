@@ -230,6 +230,36 @@ public final class CrateGameTests {
     }
 
     @GameTest(template = "crate_test")
+    public static void markedOutputSurvivesReloadAndResumesAfterRefill(GameTestHelper test) {
+        var f = crate(test, Items.STONE);
+        var crate = f.crate;
+        var sample = new ItemStack(Items.DIAMOND, 8);
+        var diamond = ItemInfo.fromStack(sample);
+        long price = crate.prices().exchange(diamond);
+        test.assertTrue(crate.setOutputMark(sample), "Mark diamonds");
+        test.assertValueEqual(sample.getCount(), 8, "Keep the sample");
+        test.assertFalse(crate.setOutputMark(new ItemStack(Items.BARRIER)), "Reject items without EMC");
+        var registries = test.getLevel().registryAccess();
+        crate.loadWithComponents(crate.saveWithoutMetadata(registries), registries);
+        test.assertTrue(crate.target().is(Items.STONE), "Keep the crafting target");
+        var output = crate.automation(Direction.DOWN);
+        int slot = CrateEntity.STORAGE;
+        crate.insertEmc(price * 2 + 1, EmcAction.EXECUTE);
+        test.assertTrue(output.getStackInSlot(slot).isEmpty(), "Knowledge required");
+        Knowledge.learn(test.getLevel(), f.owner, Set.of(diamond));
+        test.assertTrue(output.extractItem(slot, 1, true).is(Items.DIAMOND), "Keep the valid mark");
+        test.assertValueEqual(output.extractItem(slot, 64, false).getCount(), 2, "Only affordable items");
+        test.assertTrue(output.extractItem(slot, 1, false).isEmpty(), "Pause at low EMC");
+        test.assertValueEqual(crate.getStoredEmc(), 1L, "Keep the remainder");
+        crate.insertEmc(price, EmcAction.EXECUTE);
+        test.assertTrue(output.extractItem(slot, 1, false).is(Items.DIAMOND), "Resume after refill");
+        crate.setOutputMark(ItemStack.EMPTY);
+        crate.insertEmc(price, EmcAction.EXECUTE);
+        test.assertFalse(output.getStackInSlot(slot).is(Items.DIAMOND), "Clear the mark");
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
     public static void exchangeChargesOnlyExtractedItems(GameTestHelper test) {
         Fixture fixture = crate(test, Items.DIAMOND);
         CrateEntity crate = fixture.crate;
