@@ -22,7 +22,7 @@ import net.minecraft.world.item.crafting.*;
 final class RecipeIndex {
     final Map<ItemInfo, List<Route>> outputs = new HashMap<>();
     final Map<ItemInfo, List<Route>> downstream = new HashMap<>();
-    final List<Route> routes = new ArrayList<>();
+    final List<Route> pricingRoutes = new ArrayList<>();
     final Set<ItemInfo> forbidden = new HashSet<>();
     final Map<ItemInfo, Long> bases = new HashMap<>();
     final Map<ItemInfo, Long> minimums = new HashMap<>();
@@ -44,6 +44,12 @@ final class RecipeIndex {
             if (value > 0 && item != Items.AIR) bases.put(ItemInfo.fromItem(item), value);
         });
         Set<String> blacklist = new HashSet<>(Arrays.asList(Rules.recipes.get().split("\\s*,\\s*")));
+        var metals = List.of(new Metal("zinc"), new Metal("brass"));
+        for (var metal : metals) {
+            // Old server configurations also seeded zinc nuggets and blocks.
+            bases.remove(metal.nugget());
+            bases.remove(metal.block());
+        }
         var holders = level.getRecipeManager().getRecipes().stream().sorted(Comparator.comparing(RecipeHolder::id)).toList();
         for (var holder : holders) {
             if (holder.value() instanceof SequencedAssemblyRecipe seq && !seq.getTransitionalItem().isEmpty())
@@ -55,8 +61,10 @@ final class RecipeIndex {
             try {
                 Route route = parse(holder.value(), level);
                 if (route == null || route.inputs().size() > 100 || route.inputs().isEmpty() && route.charges().isEmpty()) continue;
-                routes.add(route);
                 outputs.computeIfAbsent(route.output(), k -> new ArrayList<>()).add(route);
+                // Keep both crafting directions, but price these metals from ingots outward.
+                if (metals.stream().anyMatch(metal -> metal.excludesFromPricing(route))) continue;
+                pricingRoutes.add(route);
                 for (Input input : route.inputs()) for (ItemInfo choice : input.choices()) {
                     depend(choice, route);
                     if (input.container()) {
@@ -73,7 +81,29 @@ final class RecipeIndex {
             }
         }
         protectConversions();
-        if (Rules.debug.get()) LogUtils.getLogger().info("Indexed {} EMC routes", routes.size());
+        if (Rules.debug.get()) LogUtils.getLogger().info("Indexed {} EMC routes", pricingRoutes.size());
+    }
+
+    private record Metal(ItemInfo ingot, ItemInfo nugget, ItemInfo block) {
+        Metal(String name) {
+            this(ItemInfo.fromItem(item("create:" + name + "_ingot")),
+                    ItemInfo.fromItem(item("create:" + name + "_nugget")),
+                    ItemInfo.fromItem(item("create:" + name + "_block")));
+        }
+
+        boolean excludesFromPricing(Route route) {
+            if (route.output().equals(ingot))
+                return converts(route, nugget, 9, 1) || converts(route, block, 1, 9);
+            if (route.output().equals(nugget)) return !converts(route, ingot, 1, 9);
+            if (route.output().equals(block)) return !converts(route, ingot, 9, 1);
+            return false;
+        }
+
+        private static boolean converts(Route route, ItemInfo from, int inputs, int outputs) {
+            return route.count() == outputs && !route.inputs().isEmpty()
+                    && route.inputs().stream().allMatch(input -> input.choices().contains(from))
+                    && route.inputs().stream().mapToInt(Input::units).sum() == inputs;
+        }
     }
 
     // A discounted nugget can be packed and then converted with the Philosopher's Stone.

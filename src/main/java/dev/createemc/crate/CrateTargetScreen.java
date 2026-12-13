@@ -1,11 +1,13 @@
 package dev.createemc.crate;
 
+import static dev.createemc.client.GuiStyle.*;
+
+import dev.createemc.tech.TechProgress;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.stream.Stream;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.ObjectSelectionList;
 import net.minecraft.client.gui.screens.Screen;
@@ -19,10 +21,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import org.lwjgl.glfw.GLFW;
 
 final class CrateTargetScreen extends Screen {
-    private static final int PANEL = 0xFF282725;
-    private static final int GOLD = 0xFFF2CB73;
-    private static final int TEXT = 0xFFF4F0E6;
-    private static final int MUTED = 0xFFBBBBB4;
+    private EditBox search;
     private final CrateMenu menu;
     private List<ItemStack> catalog;
     private SearchTree<ItemStack> catalogSearch;
@@ -50,10 +49,10 @@ final class CrateTargetScreen extends Screen {
         int footer = top + panelHeight - 28;
         int buttonWidth = Math.min(112, (panelWidth - 28) / 2);
         boolean browsing = selection.isEmpty();
-        EditBox search = browsing ? addRenderableWidget(new EditBox(font, left + 10, top + 24,
-                panelWidth - 20, 18, text("search_items"))) : null;
-        int listTop = top + (browsing ? 50 : 86);
-        rows = addRenderableWidget(new Rows(listTop, footer - 7 - listTop));
+        search = browsing ? addRenderableWidget(new EditBox(font, left + 15, top + 32,
+                panelWidth - 30, 10, text("search_items"))) : null;
+        int listTop = top + (browsing ? 50 : 99);
+        rows = addRenderableWidget(new Rows(listTop, footer - (browsing ? 30 : 7) - listTop));
         if (search != null) {
             if (catalog == null) {
                 var features = minecraft.level.enabledFeatures();
@@ -67,6 +66,8 @@ final class CrateTargetScreen extends Screen {
                     return Stream.of(item.getHoverName().getString(), id.toString(), id.getPath().replace('_', ' '));
                 });
             }
+            search.setBordered(false);
+            search.setTextColor(TEXT);
             search.setHint(text("search_items"));
             search.setMaxLength(256);
             search.setValue(query);
@@ -78,11 +79,11 @@ final class CrateTargetScreen extends Screen {
             showCatalog(catalogScroll);
         } else {
             showPreview(menu.preview());
-            addRenderableWidget(Button.builder(text("back_to_list"), ignored -> pendingNavigation = this::onClose)
-                    .bounds(left + 10, footer, buttonWidth, 20).build());
+            addRenderableWidget(new BrassButton(left + 10, footer, buttonWidth, 20,
+                    text("back_to_list"), ignored -> pendingNavigation = this::onClose));
         }
-        addRenderableWidget(Button.builder(text("back_to_crate"), ignored -> ClientHooks.popGuiLayer(minecraft))
-                .bounds(left + panelWidth - buttonWidth - 10, footer, buttonWidth, 20).build());
+        addRenderableWidget(new BrassButton(left + panelWidth - buttonWidth - 10, footer, buttonWidth, 20,
+                text("back_to_crate"), ignored -> ClientHooks.popGuiLayer(minecraft)));
     }
 
     @Override protected void repositionElements() {
@@ -143,32 +144,36 @@ final class CrateTargetScreen extends Screen {
 
     @Override public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float tick) {
         graphics.fill(0, 0, width, height, 0x99000000);
-        graphics.fill(left, top, left + panelWidth, top + panelHeight, 0xFFAA814A);
-        graphics.fill(left + 1, top + 1, left + panelWidth - 1, top + panelHeight - 1, PANEL);
+        panel(graphics, left, top, panelWidth, panelHeight);
+        display(graphics, left + 6, top + 6, panelWidth - 12, 18);
+        if (search != null) {
+            graphics.fill(left + 9, top + 27, left + panelWidth - 9, top + 45, search.isFocused() ? BRASS : SHADOW);
+            graphics.fill(left + 10, top + 28, left + panelWidth - 10, top + 44, INK);
+        } else {
+            display(graphics, left + 9, top + 27, panelWidth - 18, 57);
+        }
     }
 
     @Override public void render(GuiGraphics graphics, int mouseX, int mouseY, float tick) {
         super.render(graphics, mouseX, mouseY, tick);
-        graphics.drawCenteredString(font, selection.isEmpty() ? text("choose_item") : title, width / 2, top + 10, GOLD);
+        graphics.drawCenteredString(font, selection.isEmpty() ? text("choose_item") : title, width / 2, top + 11, GOLD);
         if (selection.isEmpty()) {
             if (rows.children().isEmpty()) {
                 graphics.drawCenteredString(font, text("no_search_results"), width / 2, rows.getY() + 12, MUTED);
             }
+            var progress = TechProgress.count();
+            graphics.drawString(font, Component.translatable("create_emc.tech.progress", progress.learned(), progress.total()),
+                    left + 11, top + panelHeight - 22, INK, false);
+            TechProgress.render(graphics, left + 10, top + panelHeight - 51, panelWidth - 20, mouseX, mouseY);
             return;
         }
-        graphics.renderItem(selection, left + 12, top + 28);
-        graphics.drawString(font, trimmed(selection.getHoverName(), panelWidth - 46), left + 34, top + 32, TEXT);
+        graphics.renderItem(selection, left + 12, top + 31);
+        graphics.drawString(font, fit(font, selection.getHoverName(), panelWidth - 46), left + 34, top + 35, TEXT);
         var summary = shownPreview == null ? text("preview.loading") : shownPreview.summary();
         graphics.drawWordWrap(font, summary, left + 12, top + 50, panelWidth - 24, TEXT);
         if (shownPreview != null && !shownPreview.materials().isEmpty()) {
-            graphics.drawString(font, text("preview.missing"), left + 12, top + 73, GOLD);
+            graphics.drawString(font, text("preview.missing"), left + 12, top + 87, INK, false);
         }
-    }
-
-    private String trimmed(Component component, int maxWidth) {
-        String value = component.getString();
-        if (font.width(value) <= maxWidth) return value;
-        return font.plainSubstrByWidth(value, maxWidth - font.width("…")) + "…";
     }
 
     private static Component text(String key, Object... args) {
@@ -200,7 +205,7 @@ final class CrateTargetScreen extends Screen {
         @Override protected int getScrollbarPosition() { return getRight() - 6; }
 
         @Override protected void renderListBackground(GuiGraphics graphics) {
-            graphics.fill(getX(), getY(), getRight(), getBottom(), 0xFF1D1C1A);
+            graphics.fill(getX(), getY(), getRight(), getBottom(), INK);
         }
     }
 
@@ -217,10 +222,10 @@ final class CrateTargetScreen extends Screen {
 
         @Override public void render(GuiGraphics graphics, int index, int y, int x, int width, int height,
                                      int mouseX, int mouseY, boolean hovered, float tick) {
-            if (hovered) graphics.fill(x, y, x + width, y + height, 0xFF3D3730);
+            if (hovered) graphics.fill(x, y, x + width, y + height, HOVER);
             graphics.renderItem(item, x + 3, y + 3);
-            graphics.drawString(font, trimmed(name, width - 28), x + 24, y + 2, TEXT);
-            graphics.drawString(font, trimmed(subtitle, width - 28), x + 24, y + 13, MUTED, false);
+            graphics.drawString(font, fit(font, name, width - 28), x + 24, y + 2, TEXT);
+            graphics.drawString(font, fit(font, subtitle, width - 28), x + 24, y + 13, MUTED, false);
         }
 
         @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {

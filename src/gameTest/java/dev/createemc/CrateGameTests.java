@@ -488,13 +488,18 @@ public final class CrateGameTests {
         long copper = p.value(ItemInfo.fromItem(Items.COPPER_INGOT));
         long zinc = p.value(ItemInfo.fromItem(AllItems.ZINC_INGOT.get()));
         long charcoal = p.value(ItemInfo.fromItem(Items.CHARCOAL));
-        test.assertTrue(zinc > 0 && charcoal > 0, "Fuel and zinc must have prices");
-        long expected = Math.ceilDiv((copper + zinc) * 94 + charcoal, 188L);
-        test.assertValueEqual(p.value(brass), expected, "Heated brass from two ingots");
-        test.assertValueEqual(p.value(sheet), expected, "Downstream pressing");
+        test.assertValueEqual(zinc, 128L, "Zinc retains its configured ingot price");
+        test.assertTrue(charcoal > 0, "Fuel must have a price");
+        long mixed = ((copper + zinc) * 94 + charcoal) / 188L;
+        var nugget = ItemInfo.fromItem(AllItems.BRASS_NUGGET.get());
+        test.assertValueEqual(p.exchange(nugget), mixed / 9, "Nine nuggets share one heated ingot");
+        test.assertValueEqual(mixed, 128L, "Copper and zinc plus shared heating produce two ingots");
+        test.assertValueEqual(p.value(brass), mixed, "Nugget packing cannot discount the heated ingot");
+        test.assertValueEqual(p.sell(brass.createStack()), mixed, "Brass uses one price in both directions");
+        test.assertValueEqual(p.value(sheet), mixed, "Downstream pressing");
         data.unlock(other, Tech.MIX);
         data.unlock(other, Tech.PRESS);
-        test.assertValueEqual(Prices.get(level, other).value(sheet), expected, "Unlock order");
+        test.assertValueEqual(Prices.get(level, other).value(sheet), mixed, "Unlock order");
         var saved = data.save(new CompoundTag(), level.registryAccess());
         saved.put("invalid-owner", new CompoundTag());
         var copy = TechnologyData.load(saved, level.registryAccess());
@@ -572,9 +577,10 @@ public final class CrateGameTests {
         inv.writeIntoOutputSlot(0, sheet);
         test.assertTrue(table.getSlot(11).getItem().isEmpty(), "Requires item knowledge");
         slot.set(sheet);
+        test.assertValueEqual(inv.getAvailableEmcAsLong(), 512L, "First iron sheet pays 256 EMC");
         inv.writeIntoOutputSlot(0, sheet);
         test.assertTrue(table.getSlot(11).remove(1).is(sheet.getItem()), "Exchange via ProjectE");
-        test.assertValueEqual(inv.getAvailableEmcAsLong(), 0L, "Server charged once");
+        test.assertValueEqual(inv.getAvailableEmcAsLong(), 256L, "Buying the sheet back restores the initial balance");
         test.succeed();
     }
 
@@ -668,6 +674,29 @@ public final class CrateGameTests {
     }
 
     @GameTest(template = "crate_test")
+    public static void technologyOnlyCrateResale(GameTestHelper test) {
+        crate(test, Items.BOOK);
+        var player = net.neoforged.neoforge.common.util.FakePlayerFactory.get(test.getLevel(),
+                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "CrateSale"));
+        var table = new moze_intel.projecte.gameObjs.container.TransmutationContainer(1, player.getInventory());
+        var fire = table.getSlot(9);
+        fire.set(Tech.ALL.book.get().getDefaultInstance());
+        var prices = Prices.of(player);
+        var stack = CreateEmc.CRATE_ITEM.get().getDefaultInstance();
+        var item = ItemInfo.fromStack(stack);
+        test.assertValueEqual(Knowledge.value(item), 0L, "Crate has no native EMC");
+        long payout = moze_intel.projecte.utils.EMCHelper.getEmcSellValue(prices.value(item));
+        test.assertTrue(payout > 0 && payout <= prices.value(item), "Crate has a bounded positive payout");
+        test.assertTrue(fire.mayPlace(stack), "Fire slot accepts crate");
+        fire.set(stack);
+        test.assertValueEqual(table.transmutationInventory.getAvailableEmcAsLong(), payout, "Pay for first crate");
+        table.getSlot(27).set(item.createStack().copyWithCount(2));
+        table.quickMoveStack(player, 27);
+        test.assertValueEqual(table.transmutationInventory.getAvailableEmcAsLong(), payout * 3, "Shift sale pays for both crates");
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
     public static void personalSaleCannotFundRepeatedExchanges(GameTestHelper test) {
         crate(test, Items.BOOK);
         var player = net.neoforged.neoforge.common.util.FakePlayerFactory.get(test.getLevel(),
@@ -714,8 +743,33 @@ public final class CrateGameTests {
         long log = p.stack(new ItemStack(Items.STRIPPED_OAK_LOG));
         long plank = p.sell(new ItemStack(Items.OAK_PLANKS));
         test.assertTrue(plank > 0 && plank * 6 <= log, "Six planks cannot pay more than one log");
-        test.assertValueEqual(p.stack(new ItemStack(Items.OAK_PLANKS)), Math.ceilDiv(log, 6L), "Keep purchase rounding");
+        test.assertValueEqual(p.stack(new ItemStack(Items.OAK_PLANKS)), log / 6L, "Floor the unit price");
+        test.assertValueEqual(p.exchange(ItemInfo.fromItem(Items.OAK_PLANKS)), plank, "Same quote in both directions");
+        FluidFixture.run(() -> test.assertValueEqual(p.sell(new ItemStack(Items.OAK_PLANKS)), 4L, "90% of 5 rounds down once"));
         test.assertTrue(p.sell(new ItemStack(Items.STICK)) * 12 <= log, "Crafting sticks cannot restore rounded EMC");
+        var slab = ItemInfo.fromItem(Items.BLACKSTONE_SLAB);
+        test.assertValueEqual(p.exchange(slab), 2L, "Cutting alone leaves blackstone slabs priced");
+        test.assertValueEqual(p.sell(slab.createStack()), 2L, "Cutting alone keeps the same payout");
+        TechnologyData.get(test.getLevel()).unlock(f.owner, Tech.ALL);
+        var all = f.crate.prices();
+        test.assertValueEqual(all.exchange(slab), 0L, "A half-EMC slab cannot be bought for a whole EMC");
+        test.assertValueEqual(all.sell(slab.createStack()), 0L, "A half-EMC slab cannot pay a whole EMC");
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void zincAndBrassFollowIngotPrices(GameTestHelper test) {
+        var f = crate(test, Items.BOOK);
+        TechnologyData.get(test.getLevel()).unlock(f.owner, Tech.ALL);
+        var prices = f.crate.prices();
+        for (String metal : List.of("zinc", "brass")) {
+            for (var form : java.util.Map.of("ingot", 128L, "nugget", 14L, "block", 1152L).entrySet()) {
+                var id = ResourceLocation.fromNamespaceAndPath("create", metal + "_" + form.getKey());
+                var info = ItemInfo.fromItem(BuiltInRegistries.ITEM.getOptional(id).orElseThrow());
+                test.assertValueEqual(prices.exchange(info), form.getValue().longValue(), "Exchange " + id);
+                test.assertValueEqual(prices.sell(info.createStack()), form.getValue().longValue(), "Recycle " + id);
+            }
+        }
         test.succeed();
     }
 
@@ -739,6 +793,16 @@ public final class CrateGameTests {
                     if (route.returned() != null) income = income.add(BigInteger.valueOf(prices.sell(route.returned().createStack()))
                             .multiply(BigInteger.valueOf(route.returnedCount())));
                     var budget = cost.multiply(route.attempts());
+                    // The two Create metals deliberately retain the ingot's division remainder.
+                    var nugget = item == AllItems.ZINC_INGOT.get() ? AllItems.ZINC_NUGGET.get()
+                            : item == AllItems.BRASS_INGOT.get() ? AllItems.BRASS_NUGGET.get() : null;
+                    if (nugget != null && route.count() == 1 && route.inputs().size() == 9
+                            && route.inputs().stream().allMatch(input -> input.choices().contains(ItemInfo.fromItem(nugget)))) {
+                        test.assertValueEqual(cost, new moze_intel.projecte.shaded.org.apache.commons.math3.fraction.BigFraction(126), "Nine nuggets");
+                        test.assertValueEqual(income, BigInteger.valueOf(128), "Preserve the two EMC remainder");
+                        checked++;
+                        continue;
+                    }
                     test.assertTrue(income.multiply(budget.getDenominator()).compareTo(budget.getNumerator()) <= 0,
                             info + " returns " + income + " for " + budget + " EMC");
                     checked++;

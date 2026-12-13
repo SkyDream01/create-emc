@@ -8,6 +8,7 @@ import moze_intel.projecte.api.ItemInfo;
 import moze_intel.projecte.api.event.EMCRemapEvent;
 import moze_intel.projecte.api.proxy.IEMCProxy;
 import moze_intel.projecte.gameObjs.container.TransmutationContainer;
+import moze_intel.projecte.utils.EMCHelper;
 import moze_intel.projecte.shaded.org.apache.commons.math3.fraction.BigFraction;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.*;
@@ -35,7 +36,6 @@ public final class Prices {
     public Set<ItemInfo> extensions() { return Collections.unmodifiableSet(changes.keySet()); }
     public final int mask;
     private final Map<ItemInfo, Long> changes;
-    private final Map<ItemInfo, Long> saleLimits = new HashMap<>();
     private final Set<Route> underpriced = Collections.newSetFromMap(new IdentityHashMap<>());
 
     private Prices(int mask, Map<ItemInfo, Long> changes) {
@@ -56,29 +56,24 @@ public final class Prices {
         int mask = TechnologyData.get(level).mask(owner);
         Prices existing = cache.get(mask);
         if (existing != null) return existing;
-        Prices previous = null;
-        for (Prices p : cache.values()) {
-            if ((p.mask & mask) == p.mask && (previous == null || Integer.bitCount(p.mask) > Integer.bitCount(previous.mask)))
-                previous = p;
-        }
-        Prices result = new Prices(mask, previous == null ? new HashMap<>() : new HashMap<>(previous.changes));
-        result.resolve(previous);
+        Prices result = new Prices(mask, new HashMap<>());
+        result.resolve();
         if (cache.size() >= 64) cache.remove(cache.keySet().iterator().next());
         cache.put(mask, result);
         return result;
     }
 
-    private void resolve(Prices previous) {
-        if (previous == null) {
-            index.forbidden.forEach(i -> changes.put(i, 0L));
-            index.minimums.forEach((item, minimum) -> {
-                long original = Knowledge.value(item);
-                if (original > 0 && original < minimum && !index.forbidden.contains(item)) changes.put(item, minimum);
-            });
-            index.bases.forEach(this::lower);
-        }
+    private void resolve() {
+        // Discover priceable items first. Zero means unavailable, so keep sub-unit
+        // ingredients available until their downstream costs have been evaluated.
+        index.forbidden.forEach(i -> changes.put(i, 0L));
+        index.minimums.forEach((item, minimum) -> {
+            long original = Knowledge.value(item);
+            if (original > 0 && original < minimum && !index.forbidden.contains(item)) changes.put(item, minimum);
+        });
+        index.bases.forEach(this::lower);
         Set<Route> queue = new LinkedHashSet<>();
-        for (Route r : index.routes) if (allowed(r) && (previous == null || !previous.allowed(r))) queue.add(r);
+        for (Route r : index.pricingRoutes) if (allowed(r)) queue.add(r);
         int left = Rules.limit.get();
         while (!queue.isEmpty() && left-- > 0) {
             var iterator = queue.iterator();
@@ -93,6 +88,7 @@ public final class Prices {
             for (Route next : index.downstream.getOrDefault(r.output(), List.of())) if (allowed(next)) queue.add(next);
         }
         if (!queue.isEmpty()) LogUtils.getLogger().warn("EMC evaluation limit reached, {} routes pending", queue.size());
+        resolveUnitPrices();
         // Filter after prices settle so a cheaper intermediate cannot bypass a floor.
         index.minimums.forEach((item, minimum) -> {
             for (Route route : index.outputs.getOrDefault(item, List.of())) {
@@ -103,22 +99,21 @@ public final class Prices {
             }
         });
         if (Rules.debug.get()) LogUtils.getLogger().info("Technology mask {}: {} price changes", mask, changes.size());
-        resolveSales();
     }
 
-    // A stack of six planks cut from a 32 EMC log must not resell for 6 * ceil(32/6).
-    // Keep these limits separate: they must never make purchases or ingredients cheaper.
-    private void resolveSales() {
+    // Use each whole-EMC quote for both exchange and resale, including when an
+    // intermediate can itself be bought and used in a downstream recipe.
+    private void resolveUnitPrices() {
         Map<ItemInfo, BigFraction> bulk = new HashMap<>();
         Set<Route> queue = new LinkedHashSet<>();
-        for (Route route : index.routes) if (allowed(route)) queue.add(route);
+        for (Route route : index.pricingRoutes) if (allowed(route)) queue.add(route);
         int left = Rules.limit.get();
         while (!queue.isEmpty() && left-- > 0) {
             var iterator = queue.iterator();
             var route = iterator.next();
             iterator.remove();
             var item = route.output();
-            if (underpriced.contains(route) || index.minimums.containsKey(item)) continue;
+            if (index.minimums.containsKey(item)) continue;
             long purchase = value(item);
             if (purchase <= 0) continue;
             var cost = route.cost(this::value, bulk);
@@ -129,14 +124,13 @@ public final class Prices {
             var unit = total.compareTo(BigFraction.ZERO) <= 0 ? BigFraction.ZERO : total.divide(route.count());
             var previous = bulk.getOrDefault(item, new BigFraction(purchase));
             if (unit.compareTo(previous) >= 0) continue;
-            // Bound cyclic recipes whose fractional costs converge without reaching a fixed point.
             long floor = unit.getNumerator().divide(unit.getDenominator()).longValueExact();
-            if (unit.getDenominator().bitLength() > 96) unit = new BigFraction(floor);
-            bulk.put(item, unit);
-            saleLimits.put(item, floor);
+            // Sub-unit items cannot be bought. Their physical inputs still cost EMC.
+            bulk.put(item, floor == 0 && unit.getDenominator().bitLength() <= 96 ? unit : new BigFraction(floor));
             for (var next : index.downstream.getOrDefault(item, List.of())) if (allowed(next)) queue.add(next);
         }
-        if (!queue.isEmpty()) LogUtils.getLogger().warn("EMC sale evaluation limit reached, {} routes pending", queue.size());
+        if (!queue.isEmpty()) LogUtils.getLogger().warn("EMC unit price evaluation limit reached, {} routes pending", queue.size());
+        bulk.forEach((item, price) -> changes.put(item, price.longValue()));
     }
 
     private boolean lower(ItemInfo item, long price) {
@@ -171,24 +165,20 @@ public final class Prices {
 
     public long exchange(ItemInfo item) { return item.equals(Knowledge.persistent(item)) ? value(item) : 0; }
     public long stack(ItemStack stack) { return stack.isEmpty() ? 0 : value(ItemInfo.fromStack(stack)); }
-    public boolean changed(ItemInfo item) { return changes.containsKey(item) || saleLimits.containsKey(item); }
+    public boolean changed(ItemInfo item) { return changes.containsKey(item); }
 
-    public long saleLimit(ItemInfo item) {
-        Long cap = saleLimits.get(item);
-        return cap == null ? value(item) : cap;
-    }
-
-    // ProjectE already applied its loss. Never raise that payout or apply the loss twice.
     public long sell(ItemStack stack) {
         if (stack.isEmpty()) return 0;
         long original = IEMCProxy.INSTANCE.getSellValue(stack);
-        if (original <= 0) return 0;
         // A name or other incidental component must not bypass the base item's discount.
         var base = ItemInfo.fromItem(stack.getItem());
-        Long limit = saleLimits.get(base);
-        if (limit != null) return Math.min(original, limit);
-        long cap = changes.getOrDefault(base, 0L);
-        return cap > 0 ? Math.min(original, cap) : original;
+        Long price = changes.get(base);
+        if (price == null) return original;
+        if (price <= 0) return 0;
+        long payout = EMCHelper.getEmcSellValue(price);
+        if (original > 0) return Math.min(original, payout);
+        if (Knowledge.value(base) > 0 || !base.equals(ItemInfo.fromStack(stack))) return 0;
+        return payout;
     }
 
     public static Prices singleplayer(Level level) {
@@ -208,7 +198,7 @@ public final class Prices {
 
     public static void sync(ServerPlayer player) {
         var p = of(player);
-        PacketDistributor.sendToPlayer(player, new Sync(p.mask, p.changes, p.saleLimits));
+        PacketDistributor.sendToPlayer(player, new Sync(p.mask, p.changes));
     }
 
     public static void login(PlayerEvent.PlayerLoggedInEvent event) {
@@ -244,16 +234,14 @@ public final class Prices {
         });
     }
 
-    public record Sync(int mask, Map<ItemInfo, Long> prices, Map<ItemInfo, Long> saleLimits) implements CustomPacketPayload {
+    public record Sync(int mask, Map<ItemInfo, Long> prices) implements CustomPacketPayload {
         public static final Type<Sync> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath("create_emc", "prices"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Sync> CODEC = StreamCodec.composite(
                 ByteBufCodecs.VAR_INT, Sync::mask,
-                ByteBufCodecs.map(HashMap::new, ItemInfo.STREAM_CODEC, ByteBufCodecs.VAR_LONG), Sync::prices,
-                ByteBufCodecs.map(HashMap::new, ItemInfo.STREAM_CODEC, ByteBufCodecs.VAR_LONG), Sync::saleLimits, Sync::new);
+                ByteBufCodecs.map(HashMap::new, ItemInfo.STREAM_CODEC, ByteBufCodecs.VAR_LONG), Sync::prices, Sync::new);
         @Override public Type<Sync> type() { return TYPE; }
         public void apply(Player player) {
             client = new Prices(mask, prices);
-            client.saleLimits.putAll(saleLimits);
             if (player.containerMenu instanceof TransmutationContainer menu) menu.transmutationInventory.updateClientTargets(false);
         }
     }

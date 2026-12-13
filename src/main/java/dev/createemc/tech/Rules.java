@@ -16,7 +16,7 @@ public final class Rules {
     static final ModConfigSpec.IntValue limit = B.defineInRange("maxEvaluations", 150000, 100, 2000000);
     static final ModConfigSpec.IntValue rpm = B.defineInRange("rpm", 256, 1, 512);
     static final ModConfigSpec.BooleanValue debug = B.define("debug", false);
-    static final ModConfigSpec.ConfigValue<String> bases = B.define("baseEmc", "create:zinc_ingot=128,create:zinc_nugget=15,create:zinc_block=1152");
+    static final ModConfigSpec.ConfigValue<String> bases = B.define("baseEmc", "create:zinc_ingot=128");
     static final ModConfigSpec.ConfigValue<String> fluids = B.define("fluidEmc", "minecraft:water=0");
     static final ModConfigSpec.ConfigValue<String> recipes = B.define("recipeBlacklist", "");
     static final ModConfigSpec.ConfigValue<String> items = B.define("itemBlacklist", "");

@@ -1,5 +1,7 @@
 package dev.createemc.energy;
 
+import static dev.createemc.client.GuiStyle.*;
+
 import dev.createemc.CreateEmc;
 import java.text.DecimalFormat;
 import java.util.Locale;
@@ -20,7 +22,7 @@ import net.neoforged.neoforge.fluids.FluidStack;
 public final class DeviceScreen extends AbstractContainerScreen<DeviceMenu> {
     private final DecimalFormat number = new DecimalFormat("#,##0.###");
     private Button mode;
-    private final Button[] heat = new Button[4];
+    private final BrassButton[] heat = new BrassButton[4];
 
     @SubscribeEvent public static void register(RegisterMenuScreensEvent event) {
         event.register(CreateEmc.DEVICE_MENU.get(), DeviceScreen::new);
@@ -48,13 +50,13 @@ public final class DeviceScreen extends AbstractContainerScreen<DeviceMenu> {
         if (menu.kind == DeviceMenu.Kind.HEATER) {
             for (int i = 0; i < heat.length; i++) {
                 int index = i;
-                heat[i] = addRenderableWidget(Button.builder(label("heat_" + i), b -> send(index))
-                        .bounds(leftPos + 8 + i * 44, topPos + 29, 43, 20).build());
+                heat[i] = addRenderableWidget(new BrassButton(leftPos + 8 + i * 44, topPos + 29,
+                        43, 20, label("heat_" + i), b -> send(index)));
             }
         }
         if (menu.kind == DeviceMenu.Kind.TANK) {
-            mode = addRenderableWidget(Button.builder(Component.empty(), b -> send(0))
-                    .bounds(leftPos + 10, topPos + 29, 71, 20).build());
+            mode = addRenderableWidget(new BrassButton(leftPos + 10, topPos + 29,
+                    71, 20, Component.empty(), b -> send(0)));
         }
     }
 
@@ -113,19 +115,19 @@ public final class DeviceScreen extends AbstractContainerScreen<DeviceMenu> {
         for (int row = 0; row < 2; row++) {
             int y = 32 + row * 13;
             boolean active = (rpm < 0) == (row == 0);
-            g.drawString(font, row == 0 ? "⟳" : "⟲", 10, y - 4, 0xff423831, false);
-            g.fill(19, y - 4, 114, y + 5, 0xff756f66);
-            g.fill(20, y - 3, 113, y + 4, 0xff263737);
+            g.drawString(font, row == 0 ? "⟳" : "⟲", 10, y - 4, INK, false);
+            g.fill(19, y - 4, 114, y + 5, SHADOW);
+            g.fill(20, y - 3, 113, y + 4, INK);
             int knob = 22 + Math.round(Math.abs(rpm) * 88f / 256);
-            if (active) g.fill(22, y - 1, knob, y + 2, 0xff75c7c1);
+            if (active) g.fill(22, y - 1, knob, y + 2, ACCENT);
             for (int i = 0; i <= 8; i++) {
                 int x = 22 + 11 * i;
-                g.fill(x, y - 2, x + 1, y + 3, 0xffaaa597);
+                g.fill(x, y - 2, x + 1, y + 3, SHADE);
             }
             if (active) {
-                g.fill(knob - 3, y - 5, knob + 4, y + 6, 0xff493423);
-                g.fill(knob - 2, y - 4, knob + 3, y + 5, 0xffffce69);
-                g.fill(knob, y - 2, knob + 1, y + 3, 0xff936432);
+                g.fill(knob - 3, y - 5, knob + 4, y + 6, INK);
+                g.fill(knob - 2, y - 4, knob + 3, y + 5, GOLD);
+                g.fill(knob, y - 2, knob + 1, y + 3, BRASS);
             }
         }
     }
@@ -136,7 +138,7 @@ public final class DeviceScreen extends AbstractContainerScreen<DeviceMenu> {
             for (int i = 0; i < heat.length; i++) {
                 boolean locked = i == 3 && !menu.canSuperheat();
                 heat[i].active = !locked;
-                heat[i].setMessage(label("heat_" + i).copy().withColor(i == menu.setting() ? 0xffd06a : 0xffffff));
+                heat[i].setSelected(i == menu.setting());
                 if (locked && heat[i].getTooltip() == null)
                     heat[i].setTooltip(net.minecraft.client.gui.components.Tooltip.create(label("locked")));
                 if (!locked) heat[i].setTooltip(null);
@@ -149,47 +151,42 @@ public final class DeviceScreen extends AbstractContainerScreen<DeviceMenu> {
     @Override protected void renderBg(GuiGraphics g, float tick, int x, int y) {
         g.pose().pushPose();
         g.pose().translate(leftPos, topPos, 0);
-        g.fill(0, 0, imageWidth, imageHeight, 0xff272627);
-        g.fill(2, 2, 214, 188, 0xff756f66);
-        g.fill(2, 2, 212, 186, 0xffd3cdc1);
-        g.fill(6, 6, 210, 23, 0xff423831);
-        g.fill(7, 54, 209, 97, 0xff263737);
-        g.fill(7, 54, 209, 56, 0xffc99647);
-        for (var slot : menu.slots) {
-            g.fill(slot.x - 1, slot.y - 1, slot.x + 17, slot.y + 17, 0xfff5efdf);
-            g.fill(slot.x - 1, slot.y - 1, slot.x + 16, slot.y + 16, 0xff736e68);
-            g.fill(slot.x, slot.y, slot.x + 16, slot.y + 16, 0xff928c83);
-        }
+        panel(g, 0, 0, imageWidth, imageHeight);
+        display(g, 6, 6, imageWidth - 12, 18);
+        display(g, 7, 54, imageWidth - 14, 44);
+        slots(g, menu.slots);
+        if (!menu.getSlot(0).hasItem()) g.drawCenteredString(font, "\u2726", 198, 35, GOLD);
         g.pose().popPose();
     }
 
     @Override protected void renderLabels(GuiGraphics g, int x, int y) {
-        g.drawString(font, title, 10, 11, 0xffffe9bb, false);
         String balance = menu.getSlot(0).hasItem() ? number.format(menu.balance()) + " EMC" : label("no_star").getString();
-        g.drawString(font, balance, 206 - font.width(balance), 11, 0xffffce69, false);
+        int balanceX = 206 - font.width(balance);
+        g.drawString(font, fit(font, title, balanceX - 16), 10, 11, TEXT, false);
+        g.drawString(font, balance, balanceX, 11, GOLD, false);
         var star = label(menu.exporting() ? "charge" : "discharge");
-        if (menu.kind != DeviceMenu.Kind.HEATER) g.drawString(font, star, 184 - font.width(star), 35, 0xff312e29, false);
+        if (menu.kind != DeviceMenu.Kind.HEATER) g.drawString(font, star, 184 - font.width(star), 35, INK, false);
         if (menu.kind == DeviceMenu.Kind.TANK) {
             var fluid = new FluidStack(BuiltInRegistries.FLUID.byId(menu.setting()), (int) menu.work());
             var name = fluid.isEmpty() ? Component.literal("—") : fluid.getHoverName();
-            g.drawString(font, name, 13, 61, 0xffc1ebe9, false);
-            g.drawString(font, number.format(menu.work()) + " mB", 13, 73, 0xffeeeeee, false);
-            g.drawString(font, label(menu.exporting() ? "ignored" : "sample"), 120, 73, 0xffeeeeee, false);
+            g.drawString(font, fit(font, name, 190), 13, 61, ACCENT, false);
+            g.drawString(font, number.format(menu.work()) + " mB", 13, 73, TEXT, false);
+            g.drawString(font, label(menu.exporting() ? "ignored" : "sample"), 120, 73, TEXT, false);
         } else if (menu.kind == DeviceMenu.Kind.HEATER) {
-            g.drawString(font, label("heat_mode").copy().append(label("heat_" + menu.setting())), 13, 61, 0xffc1ebe9, false);
-            g.drawString(font, number.format((double) menu.work() / EnergyStore.UNIT) + " EMC/t", 13, 73, 0xffeeeeee, false);
+            g.drawString(font, label("heat_mode").copy().append(label("heat_" + menu.setting())), 13, 61, ACCENT, false);
+            g.drawString(font, number.format((double) menu.work() / EnergyStore.UNIT) + " EMC/t", 13, 73, TEXT, false);
         } else {
             boolean motor = menu.kind == DeviceMenu.Kind.MOTOR;
             int rpm = dragging == 0 ? menu.setting() : dragging;
             if (motor) drawSpeed(g, rpm);
             String speed = rpm + " RPM";
-            if (motor) g.drawString(font, speed, 205 - font.width(speed), 73, 0xffffce69, false);
-            else g.drawString(font, speed, 58 - font.width(speed) / 2, 35, 0xff312e29, false);
+            if (motor) g.drawString(font, speed, 205 - font.width(speed), 73, GOLD, false);
+            else g.drawString(font, speed, 58 - font.width(speed) / 2, 35, INK, false);
             String load = number.format(menu.work() / 1000d) + " / " + number.format(Math.abs(rpm) * (motor ? 256 : 64)) + " SU";
-            g.drawString(font, load, 13, 61, 0xffc1ebe9, false);
+            g.drawString(font, load, 13, 61, ACCENT, false);
             String rate = (motor ? "−" : "+") + number.format((double) menu.work() / EnergyStore.UNIT);
-            g.drawString(font, rate + " EMC/t", 13, 73, 0xffeeeeee, false);
+            g.drawString(font, rate + " EMC/t", 13, 73, TEXT, false);
         }
-        g.drawString(font, label(menu.status().name().toLowerCase(Locale.ROOT)), 13, 85, 0xffffce69, false);
+        g.drawString(font, label(menu.status().name().toLowerCase(Locale.ROOT)), 13, 85, GOLD, false);
     }
 }
