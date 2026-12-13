@@ -1,8 +1,10 @@
 package dev.createemc.crate;
 
+import static dev.createemc.client.GuiStyle.*;
+
 import dev.createemc.CreateEmc;
 import dev.createemc.tech.Prices;
-import dev.createemc.tech.Tech;
+import dev.createemc.tech.TechProgress;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
@@ -13,22 +15,21 @@ import net.minecraft.world.entity.player.Inventory;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
 
 @EventBusSubscriber(modid = CreateEmc.ID, value = Dist.CLIENT)
 public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
     private static final int CONTROLS_Y = 37;
-    private static final int INK = 0xFF2D2C2A;
-    private static final int PANEL = 0xFFC8C6BF;
-    private static final int RIM_LIGHT = 0xFFF4F0E6;
-    private static final int RIM_SHADOW = 0xFF64625E;
-    private static final int SLOT_FACE = 0xFF8B8983;
-    private static final int BRASS = 0xFFBC8B43;
-    private static final int GOLD_LIGHT = 0xFFF2CB73;
     private Button buyOne;
     private Button buyStack;
     private Button craft;
     private int craftState;
+
+    @SubscribeEvent
+    public static void renderers(EntityRenderersEvent.RegisterRenderers event) {
+        event.registerBlockEntityRenderer(CreateEmc.CRATE_ENTITY.get(), CrateRenderer::new);
+    }
 
     @SubscribeEvent
     public static void register(RegisterMenuScreensEvent event) {
@@ -67,18 +68,18 @@ public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
                 () -> minecraft.gui.pushScreenLayer(new CrateTargetScreen(menu)));
         buyOne = button(Component.literal("+1"), "buy_one", 157, 18, () -> click(CrateMenu.BUY_ONE));
         buyStack = button(Component.literal("+\u25A4"), "buy_stack", 177, 18, () -> click(CrateMenu.BUY_STACK));
-        craft = addRenderableWidget(Button.builder(Component.literal("\u25B6"), ignored -> click(CrateMenu.TOGGLE_CRAFT))
-                .bounds(leftPos + 197, topPos + CONTROLS_Y, 18, 18)
-                .createNarration(ignored -> label(menu.running() ? "craft_stop" : "craft_start")).build());
+        craft = addRenderableWidget(new BrassButton(leftPos + 197, topPos + CONTROLS_Y, 18, 18,
+                Component.literal("\u25B6"), ignored -> click(CrateMenu.TOGGLE_CRAFT),
+                ignored -> label(menu.running() ? "craft_stop" : "craft_start")));
         craftState = Integer.MIN_VALUE;
         updateControls();
     }
 
     private Button button(Component text, String name, int x, int width, Runnable action) {
-        return addRenderableWidget(Button.builder(text, ignored -> action.run())
-                .bounds(leftPos + x, topPos + CONTROLS_Y, width, 18)
-                .tooltip(Tooltip.create(label(name)))
-                .createNarration(ignored -> label(name)).build());
+        var button = new BrassButton(leftPos + x, topPos + CONTROLS_Y, width, 18, text,
+                ignored -> action.run(), ignored -> label(name));
+        button.setTooltip(Tooltip.create(label(name)));
+        return addRenderableWidget(button);
     }
 
     private void click(int id) { minecraft.gameMode.handleInventoryButtonClick(menu.containerId, id); }
@@ -105,17 +106,7 @@ public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
         updateControls();
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
         if (mouseX >= leftPos + 39 && mouseX <= leftPos + 161 && mouseY >= topPos + 9 && mouseY <= topPos + 35) {
-            var lines = new java.util.ArrayList<Component>();
-            int mask = Prices.client.mask & ~Tech.ALL.bit();
-            lines.add(Component.translatable("create_emc.tech.progress", Integer.bitCount(mask), Tech.values().length - 1));
-            for (Tech tech : Tech.values()) {
-                if (tech == Tech.ALL) continue;
-                boolean known = (mask & tech.bit()) != 0;
-                lines.add(Component.literal(known ? "✓ " : "○ ").append(tech.title()).append(" · ")
-                        .append(Component.translatable("create_emc.tech." + tech.id()))
-                        .withStyle(known ? net.minecraft.ChatFormatting.GREEN : net.minecraft.ChatFormatting.GRAY));
-            }
-            graphics.setTooltipForNextFrame(font, lines, java.util.Optional.empty(), mouseX, mouseY);
+            TechProgress.details(graphics, font, topPos + 37);
         }
         if (hoveredSlot == null || hoveredSlot.hasItem() || !menu.getCarried().isEmpty()) return;
         Component help = switch (hoveredSlot.index) {
@@ -124,42 +115,32 @@ public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
             case CrateEntity.TARGET -> label("target_help");
             default -> null;
         };
-        if (help != null) graphics.setTooltipForNextFrame(font, help, mouseX, mouseY);
+        if (hoveredSlot.index == CrateEntity.TARGET) {
+            graphics.setTooltipForNextFrame(font, java.util.List.of(help, label("mark_help")), java.util.Optional.empty(), mouseX, mouseY);
+        } else if (help != null) graphics.setTooltipForNextFrame(font, help, mouseX, mouseY);
     }
 
     @Override public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float tick) {
         super.extractBackground(graphics, mouseX, mouseY, tick);
         graphics.pose().pushMatrix();
         graphics.pose().translate(leftPos, topPos);
-        graphics.fill(0, 0, imageWidth, imageHeight, INK);
-        graphics.fill(1, 1, imageWidth - 1, imageHeight - 1, RIM_SHADOW);
-        graphics.fill(1, 1, imageWidth - 3, imageHeight - 3, RIM_LIGHT);
-        graphics.fill(3, 3, imageWidth - 3, imageHeight - 3, PANEL);
-        graphics.fill(9, 7, imageWidth - 9, 37, 0xFFABA8A0);
+        panel(graphics, 0, 0, imageWidth, imageHeight);
+        graphics.fill(9, 7, imageWidth - 9, 37, SHADE);
         graphics.fill(CrateMenu.GRID_X - 4, CrateMenu.STORAGE_Y - 3,
-                CrateMenu.GRID_X + CrateMenu.GRID_WIDTH + 2, CrateMenu.STORAGE_Y + CrateMenu.STORAGE_HEIGHT + 2, 0xFFABA8A0);
+                CrateMenu.GRID_X + CrateMenu.GRID_WIDTH + 2, CrateMenu.STORAGE_Y + CrateMenu.STORAGE_HEIGHT + 2, SHADE);
 
-        graphics.fill(39, 9, 161, 35, BRASS);
-        graphics.fill(37, 11, 163, 33, BRASS);
-        graphics.fill(40, 11, 160, 33, INK);
-        graphics.horizontalLine(41, 158, 11, GOLD_LIGHT);
+        display(graphics, 39, 9, 122, 26);
         for (int x = 42; x < 160; x += 8) graphics.fill(x, 31, x + 1, 33, BRASS);
 
-        for (var slot : menu.slots) {
-            int x = slot.x - 1;
-            int y = slot.y - 1;
-            graphics.fill(x, y, x + 18, y + 18, RIM_SHADOW);
-            graphics.fill(x + 1, y + 1, x + 18, y + 18, RIM_LIGHT);
-            graphics.fill(x + 1, y + 1, x + 17, y + 17, SLOT_FACE);
-        }
+        slots(graphics, menu.slots);
         if (!menu.getSlot(CrateEntity.STAR).hasItem()) {
-            graphics.centeredText(font, "\u2726", 22, 18, GOLD_LIGHT);
+            graphics.centeredText(font, "\u2726", 22, 18, GOLD);
         }
         if (!menu.hasModule()) {
-            graphics.centeredText(font, "\u2699", 182, 18, 0xFFE0DED5);
+            graphics.centeredText(font, "\u2699", 182, 18, TEXT);
         }
         if (!menu.hasTarget()) {
-            graphics.centeredText(font, "\u2295", 209, 18, 0xFFE0DED5);
+            graphics.centeredText(font, "\u2295", 209, 18, TEXT);
         }
         graphics.pose().popMatrix();
     }
@@ -167,9 +148,9 @@ public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
     @Override protected void extractLabels(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
         graphics.text(font, title, titleLabelX, titleLabelY, INK, false);
         graphics.text(font, playerInventoryTitle, inventoryLabelX, inventoryLabelY, INK, false);
-        graphics.centeredText(font, "EMC  ·  " + Integer.bitCount(Prices.client.mask & ~Tech.ALL.bit())
-                + "/" + (Tech.values().length - 1), 100, 13, GOLD_LIGHT);
-        graphics.centeredText(font, Long.toString(menu.availableEmc()), 100, 22, RIM_LIGHT);
+        var progress = TechProgress.count();
+        graphics.centeredText(font, "EMC  ·  " + progress.learned() + "/" + progress.total(), 100, 13, GOLD);
+        graphics.centeredText(font, Long.toString(menu.availableEmc()), 100, 22, TEXT);
     }
 
     private static MutableComponent label(String key) {

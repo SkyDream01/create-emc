@@ -15,7 +15,7 @@ import org.joml.Matrix4f;
 
 @EventBusSubscriber(modid = CreateEmc.ID, value = Dist.CLIENT)
 public final class TechBookModels {
-    private static String emblem(Tech tech) {
+    static String emblem(Tech tech) {
         return switch (tech) {
             case PRESS -> "create:mechanical_press";
             case CUT -> "create:mechanical_saw";

@@ -87,7 +87,7 @@ public final class TankEntity extends BlockEntity implements Device, ResourceHan
                 var full = ItemInfo.fromItem(bucket);
                 long empty = prices.value(ItemInfo.fromItem(Items.BUCKET));
                 if (empty > 0 && prices.value(full) > 0)
-                    price = Math.min(price, Math.max(0, prices.saleLimit(full) - empty));
+                    price = Math.min(price, Math.max(0, prices.value(full) - empty));
             }
         }
         return Math.min(Long.MAX_VALUE / (UNIT / 1000), price) * (UNIT / 1000);

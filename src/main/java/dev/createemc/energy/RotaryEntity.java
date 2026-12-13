@@ -19,6 +19,10 @@ import net.neoforged.neoforge.common.Tags;
 import static dev.createemc.energy.EnergyStore.*;
 
 public final class RotaryEntity extends GeneratingKineticBlockEntity implements Device {
+    // Keep balances in EnergyStore units. 2,048 SU for one tick converts to 3 EMC.
+    static final long UNITS_PER_SU = 3 * UNIT / 2048;
+    static int suPerRpm(boolean motor) { return motor ? 256 : 128; }
+
     final boolean motor;
     private final EnergyStore energy = new EnergyStore(this, 1);
     KineticScrollValueBehaviour speedSetting;
@@ -64,11 +68,12 @@ public final class RotaryEntity extends GeneratingKineticBlockEntity implements 
     @Override public float getGeneratedSpeed() { return generated; }
 
     long rating() {
-        return motor ? Math.abs(generated) * 256_000L : Math.round(Math.abs(getTheoreticalSpeed()) * 64_000d);
+        double speed = motor ? generated : getTheoreticalSpeed();
+        return Math.round(Math.abs(speed) * suPerRpm(motor) * UNITS_PER_SU);
     }
 
     float capacityFor(long available) {
-        return lastCapacityProvided = generated == 0 ? 0 : (float) Math.min(available, rating()) / (1000 * Math.abs(generated));
+        return lastCapacityProvided = generated == 0 ? 0 : (float) Math.min(available, rating()) / (UNITS_PER_SU * Math.abs(generated));
     }
 
     @Override public float calculateAddedStressCapacity() {
@@ -77,7 +82,7 @@ public final class RotaryEntity extends GeneratingKineticBlockEntity implements 
 
     @Override public float calculateStressApplied() {
         float speed = Math.abs(getTheoreticalSpeed());
-        return lastStressApplied = motor || speed == 0 ? 0 : work / (1000f * speed);
+        return lastStressApplied = motor || speed == 0 ? 0 : work / (UNITS_PER_SU * speed);
     }
 
     @Override public void tick() {

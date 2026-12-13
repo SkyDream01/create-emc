@@ -1,22 +1,18 @@
 package dev.createemc.energy;
 
-import com.simibubi.create.AllItems;
 import com.simibubi.create.api.boiler.BoilerHeater;
-import com.simibubi.create.api.registry.CreateDataMaps;
 import com.simibubi.create.content.fluids.tank.FluidTankBlockEntity;
 import com.simibubi.create.content.processing.basin.BasinBlockEntity;
 import com.simibubi.create.content.processing.burner.BlazeBurnerBlock.HeatLevel;
 import com.simibubi.create.content.processing.recipe.HeatCondition;
-import com.yaskulsky.equivox.api.ItemInfo;
 import dev.createemc.CreateEmc;
-import dev.createemc.emc.Knowledge;
-import dev.createemc.tech.*;
+import dev.createemc.tech.Tech;
+import dev.createemc.tech.TechnologyData;
 import java.util.ArrayList;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
@@ -104,28 +100,16 @@ public final class HeaterEntity extends BlockEntity implements Device {
 
     private void stop(EnergyStore.Status status) { output(HeatLevel.NONE, 0, status, 0); }
 
-    private boolean pay(int heat, long cost, boolean boiler) {
+    private static long heatCost(int heat) { return heat * 16 * UNIT; }
+
+    private boolean pay(int heat, boolean boiler) {
         if (heat == 2 && !unlocked(operator)) { stop(LOCKED); return false; }
-        if (cost <= 0) { stop(NO_FUEL_PRICE); return false; }
+        long cost = heatCost(heat);
         if (energy.available(false) < cost) { stop(energy.blocked(false)); return false; }
         energy.change(-cost);
         output(heat == 2 ? HeatLevel.SEETHING : HeatLevel.KINDLED, cost,
                 heat == 2 ? SUPERHEATING : HEATING, boiler ? heat : 0);
         return true;
-    }
-
-    long fuelRate(int heat) {
-        var fuel = heat == 2 ? AllItems.BLAZE_CAKE.get() : Items.COAL;
-        var item = ItemInfo.fromItem(fuel);
-        long price = Knowledge.value(item);
-        if (price <= 0) price = Prices.get((ServerLevel) level, operator).value(item);
-        var holder = fuel.builtInRegistryHolder();
-        var special = holder.getData(CreateDataMaps.SUPERHEATED_BLAZE_BURNER_FUELS);
-        var regular = holder.getData(CreateDataMaps.REGULAR_BLAZE_BURNER_FUELS);
-        int ticks = heat == 2 ? special == null ? 3200 : special.burnTime()
-                : regular == null ? com.simibubi.create.foundation.item.CookingFuelHelper.burnDuration(level, worldPosition, fuel.getDefaultInstance()) : regular.burnTime();
-        if (ticks <= 0 || price <= 0 || price > Long.MAX_VALUE / UNIT) return 0;
-        return Math.max(1, Math.ceilDiv(price * UNIT, ticks));
     }
 
     private int basinDemand(HeatCondition condition) {
@@ -135,13 +119,12 @@ public final class HeaterEntity extends BlockEntity implements Device {
     }
 
     // A recipe probe never changes the world or consumes energy. Commit requires
-    // the operator to have paid for this very tick, including the last fraction.
+    // payment for this tick, even if the last payment emptied the star.
     public HeatLevel basinHeat(HeatCondition condition, boolean simulate) {
         int heat = basinDemand(condition);
         if (heat == 0 || heat == 2 && !unlocked(operator)) return HeatLevel.NONE;
         if (!simulate) return lastBasinTick == level.getGameTime() ? getBlockState().getValue(HEAT_LEVEL) : HeatLevel.NONE;
-        long cost = fuelRate(heat);
-        if (cost <= 0 || energy.available(false) < cost) return HeatLevel.NONE;
+        if (energy.available(false) < heatCost(heat)) return HeatLevel.NONE;
         return heat == 2 ? HeatLevel.SEETHING : HeatLevel.KINDLED;
     }
 
@@ -149,7 +132,7 @@ public final class HeaterEntity extends BlockEntity implements Device {
         int heat = basinDemand(condition);
         if (heat == 0) return false;
         if (lastBasinTick == level.getGameTime()) return condition.testBlazeBurner(getBlockState().getValue(HEAT_LEVEL));
-        if (!pay(heat, fuelRate(heat), false)) return false;
+        if (!pay(heat, false)) return false;
         lastBasinTick = level.getGameTime();
         return true;
     }
@@ -169,9 +152,7 @@ public final class HeaterEntity extends BlockEntity implements Device {
             basin.notifyChangeOfContents();
         }
         if (available == 0) stop(mode == Mode.SUPER && !unlocked(operator) ? LOCKED
-                : fuelRate(mode == Mode.SUPER ? 2 : 1) == 0 ? NO_FUEL_PRICE : energy.blocked(false));
-        else if (mode == Mode.AUTO && (available & 2) == 0 && unlocked(operator) && fuelRate(2) == 0)
-            stop(NO_FUEL_PRICE);
+                : energy.blocked(false));
         else stop(IDLE);
     }
 
@@ -189,7 +170,7 @@ public final class HeaterEntity extends BlockEntity implements Device {
                 .getKey(level.getBlockState(above).getBlock()).getNamespace().equals("minecraft")) stop(IDLE);
         else {
             int heat = mode == Mode.SUPER ? 2 : 1;
-            pay(heat, fuelRate(heat), false);
+            pay(heat, false);
         }
     }
 
@@ -216,7 +197,7 @@ public final class HeaterEntity extends BlockEntity implements Device {
                 if (heater.mode == Mode.AUTO) automatic.add(heater);
                 else {
                     if (heater.mode == Mode.OFF) heater.stop(STOPPED);
-                    else heater.runBoiler(heater.mode == Mode.SUPER ? 2 : 1);
+                    else heater.pay(heater.mode == Mode.SUPER ? 2 : 1, true);
                     supplied += heater.boilerOutput;
                 }
             } else {
@@ -228,11 +209,9 @@ public final class HeaterEntity extends BlockEntity implements Device {
         for (var heater : automatic) {
             if (needed == 0) { heater.stop(IDLE); continue; }
             int heat = needed >= 2 && heater.unlocked(heater.operator)
-                    && heater.energy.available(false) >= 32 * UNIT ? 2 : 1;
-            heater.runBoiler(heat);
+                    && heater.energy.available(false) >= heatCost(2) ? 2 : 1;
+            heater.pay(heat, true);
             needed -= heater.boilerOutput;
         }
     }
-
-    private void runBoiler(int heat) { pay(heat, heat * 16 * UNIT, true); }
 }

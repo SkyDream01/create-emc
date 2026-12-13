@@ -83,8 +83,7 @@ public record Route(int required, ItemInfo output, int count, List<Input> inputs
             for (ItemInfo choice : input.choices) {
                 var cost = input.unitCost(choice, prices);
                 if (cost != null && !input.catalyst && bulk.containsKey(choice)) {
-                    // Keep intermediate products fractional until the final sale. Preserve
-                    // the same container deduction used by the manufacturing planner.
+                    // Substitute the settled unit cost while preserving container refunds.
                     if (input.held && choice.createStack().isDamageableItem())
                         cost = bulk.get(choice).divide(choice.createStack().getMaxDamage());
                     else cost = cost.subtract(prices.applyAsLong(choice)).add(bulk.get(choice));

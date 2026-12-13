@@ -101,9 +101,8 @@ public final class NetworkSettlement {
             }
         }
 
-        // 1000 internal units per SU. Allocate from remaining totals so rounding
-        // cannot change the network's aggregate debit or credit.
-        long gap = Math.round((Math.max(0, load) - supply) * 1000);
+        // Allocate from remaining totals so rounding preserves the aggregate debit or credit.
+        long gap = Math.round((Math.max(0, load) - supply) * RotaryEntity.UNITS_PER_SU);
         boolean overload = gap > motors;
         long remaining = overload ? 0 : gap > 0 ? gap : Math.min(-gap, collectors);
         // Start with rated motor capacity. Assign the most energy-constrained motors
