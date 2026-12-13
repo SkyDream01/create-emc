@@ -44,6 +44,7 @@ public final class CreateEmcPonder implements PonderPlugin {
                 .orderAfter("energy_crate");
         helper.addStoryBoard(CreateEmc.MODULE.getId(), "crate_and_cannon", CreateEmcPonder::autocraftingModule, EMC);
         helper.addStoryBoard(CreateEmc.TANK.getId(), "energy_fluid_tank", EnergyScenes::tank, EMC);
+        helper.addStoryBoard(CreateEmc.HEATER.getId(), "energy_heater", EnergyScenes::heater, EMC);
         helper.addStoryBoard(CreateEmc.MOTOR.getId(), "energy_motor", EnergyScenes::motor, EMC);
         helper.addStoryBoard(CreateEmc.COLLECTOR.getId(), "stress_energy_collector", EnergyScenes::collector, EMC);
         helper.addStoryBoard(CreateEmc.MOTOR.getId(), "stress_buffer", EnergyScenes::stressBuffer, EMC)
@@ -61,7 +62,7 @@ public final class CreateEmcPonder implements PonderPlugin {
                 .addToIndex()
                 .register();
         helper.addToTag(EMC).add(CreateEmc.CRATE_ITEM.getId()).add(CreateEmc.MODULE.getId())
-                .add(CreateEmc.TANK.getId()).add(CreateEmc.MOTOR.getId()).add(CreateEmc.COLLECTOR.getId());
+                .add(CreateEmc.HEATER.getId()).add(CreateEmc.TANK.getId()).add(CreateEmc.MOTOR.getId()).add(CreateEmc.COLLECTOR.getId());
     }
 
     private static void energyCrate(SceneBuilder builder, SceneBuildingUtil util) {

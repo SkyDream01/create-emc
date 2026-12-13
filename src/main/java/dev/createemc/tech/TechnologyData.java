@@ -9,18 +9,25 @@ public final class TechnologyData extends SavedData {
     public static final net.minecraft.world.level.saveddata.SavedDataType<TechnologyData> FACTORY =
             new net.minecraft.world.level.saveddata.SavedDataType<>(
                     net.minecraft.resources.Identifier.parse("create_emc:technologies"), TechnologyData::new,
-                    com.mojang.serialization.Codec.unboundedMap(net.minecraft.core.UUIDUtil.STRING_CODEC,
+                    com.mojang.serialization.Codec.unboundedMap(com.mojang.serialization.Codec.STRING,
                             com.mojang.serialization.Codec.STRING.listOf()).xmap(entries -> {
                         var data = new TechnologyData();
-                        entries.forEach((id, names) -> {
+                        entries.forEach((key, names) -> {
+                            UUID id;
+                            try {
+                                id = UUID.fromString(key);
+                            } catch (IllegalArgumentException ignored) {
+                                com.mojang.logging.LogUtils.getLogger().warn("Ignoring invalid technology owner {}", key);
+                                return;
+                            }
                             var set = EnumSet.noneOf(Tech.class);
                             for (Tech tech : Tech.values()) if (names.contains(tech.id())) set.add(tech);
                             data.players.put(id, set);
                         });
                         return data;
                     }, data -> {
-                        Map<UUID, List<String>> entries = new HashMap<>();
-                        data.players.forEach((id, set) -> entries.put(id, set.stream().map(Tech::id).toList()));
+                        Map<String, List<String>> entries = new HashMap<>();
+                        data.players.forEach((id, set) -> entries.put(id.toString(), set.stream().map(Tech::id).toList()));
                         return entries;
                     }));
     private final Map<UUID, EnumSet<Tech>> players = new HashMap<>();

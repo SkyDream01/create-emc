@@ -28,7 +28,7 @@ public abstract class TableMixin {
             if (player instanceof ServerPlayer sp && TechnologyData.learn(sp, book.tech)) source.remove(1);
             cir.setReturnValue(ItemStack.EMPTY);
         } else if (Prices.of(player).changed(ItemInfo.fromStack(stack))) {
-            // Leave all ordinary sales, including whole stacks, to Equivox.
+            // Equivox multiplies the capped unit payout by the actual stack size.
             if (Prices.of(player).sell(stack) > 0) return;
             if (player instanceof ServerPlayer && Prices.of(player).stack(stack) > 0
                     && !transmutationInventory.provider.hasKnowledge(stack)) {
@@ -37,6 +37,12 @@ public abstract class TableMixin {
             }
             cir.setReturnValue(ItemStack.EMPTY);
         }
+    }
+
+    @Redirect(method = "quickMoveStack", at = @At(value = "INVOKE",
+            target = "Lcom/yaskulsky/equivox/api/proxy/IEMCProxy;getSellValue(Lnet/minecraft/world/item/ItemStack;)J"))
+    private long sale(IEMCProxy proxy, ItemStack stack) {
+        return Prices.of(transmutationInventory.player).sell(stack);
     }
 
     @Redirect(method = "quickMoveStack", at = @At(value = "INVOKE", target = "Lcom/yaskulsky/equivox/api/proxy/IEMCProxy;getValue(Lnet/minecraft/world/item/ItemStack;)J"))

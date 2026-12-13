@@ -50,12 +50,7 @@ public record Route(int required, ItemInfo output, int count, List<Input> inputs
         }
     }
 
-    public record Charge(List<Source> options, BigFraction amount, boolean heat) {
-        public Source cheapest(ToLongFunction<ItemInfo> prices) {
-            return options.stream().filter(s -> s.value(prices) >= 0)
-                    .min(Comparator.comparingLong(s -> s.value(prices))).orElse(null);
-        }
-    }
+    public record Charge(List<Source> options, BigFraction amount, boolean heat) {}
 
     public static net.minecraft.world.item.ItemStack remainder(net.minecraft.world.item.ItemStack stack) {
         var template = stack.getItem().getCraftingRemainder();
@@ -78,20 +73,42 @@ public record Route(int required, ItemInfo output, int count, List<Input> inputs
     }
 
     public BigFraction cost(ToLongFunction<ItemInfo> prices) {
+        return cost(prices, Map.of());
+    }
+
+    BigFraction cost(ToLongFunction<ItemInfo> prices, Map<ItemInfo, BigFraction> bulk) {
         BigFraction total = BigFraction.ZERO;
         for (Input input : inputs) {
             BigFraction best = null;
             for (ItemInfo choice : input.choices) {
                 var cost = input.unitCost(choice, prices);
+                if (cost != null && !input.catalyst && bulk.containsKey(choice)) {
+                    // Keep intermediate products fractional until the final sale. Preserve
+                    // the same container deduction used by the manufacturing planner.
+                    if (input.held && choice.createStack().isDamageableItem())
+                        cost = bulk.get(choice).divide(choice.createStack().getMaxDamage());
+                    else cost = cost.subtract(prices.applyAsLong(choice)).add(bulk.get(choice));
+                    if (cost.compareTo(BigFraction.ZERO) < 0) cost = BigFraction.ZERO;
+                }
                 if (cost != null && (best == null || cost.compareTo(best) < 0)) best = cost;
             }
             if (best == null) return null;
             total = total.add(best.multiply(input.units));
         }
         for (Charge charge : charges) {
-            Source source = charge.cheapest(prices);
-            if (source == null) return null;
-            total = total.add(charge.amount.multiply(source.value(prices)));
+            BigFraction best = null;
+            for (Source source : charge.options) {
+                long price = source.value(prices);
+                if (price < 0) continue;
+                var cost = new BigFraction(price);
+                if (source.fixed == null && bulk.containsKey(source.item)) {
+                    cost = bulk.get(source.item).subtract(prices.applyAsLong(source.item) - price);
+                    if (cost.compareTo(BigFraction.ZERO) < 0) cost = BigFraction.ZERO;
+                }
+                if (best == null || cost.compareTo(best) < 0) best = cost;
+            }
+            if (best == null) return null;
+            total = total.add(charge.amount.multiply(best));
         }
         return total;
     }

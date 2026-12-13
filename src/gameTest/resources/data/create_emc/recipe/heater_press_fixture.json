@@ -1,0 +1,6 @@
+{
+  "type": "create:compacting",
+  "heat_requirement": "heated",
+  "ingredients": ["minecraft:brick", "minecraft:clay_ball"],
+  "results": [{"id": "minecraft:terracotta"}]
+}

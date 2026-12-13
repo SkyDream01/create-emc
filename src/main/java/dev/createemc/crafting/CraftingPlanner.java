@@ -48,6 +48,9 @@ public final class CraftingPlanner {
     }
 
     public static final class State {
+        // Every branch of the search refers to the same original crate snapshot.
+        private final List<ItemStack> initialItems;
+        private final Map<ItemInfo, BigFraction> initialBalances;
         private final Map<ItemInfo, Long> stock;
         private final Map<ItemInfo, Long> missing;
         private final Set<ItemInfo> crafted;
@@ -64,13 +67,23 @@ public final class CraftingPlanner {
         public Map<ItemInfo, Long> made() { return Collections.unmodifiableMap(made); }
         public Map<ItemInfo, Long> materials() { return Collections.unmodifiableMap(materials); }
         public BigInteger fuel() { return Route.ceil(fuel); }
-        public State balances(Map<ItemInfo, BigFraction> initial) {
-            balances.putAll(initial);
-            return this;
+        public boolean matchesInputs(List<ItemStack> inventory, Map<ItemInfo, BigFraction> credits) {
+            if (inventory.size() != initialItems.size() || !credits.equals(initialBalances)) return false;
+            for (int i = 0; i < inventory.size(); i++) {
+                if (!ItemStack.matches(initialItems.get(i), inventory.get(i))) return false;
+            }
+            return true;
         }
         private final long[] unexpanded;
 
         public State(List<ItemStack> inventory) {
+            this(inventory, Map.of());
+        }
+
+        public State(List<ItemStack> inventory, Map<ItemInfo, BigFraction> credits) {
+            initialItems = inventory;
+            initialBalances = Map.copyOf(credits);
+            balances.putAll(credits);
             stock = new LinkedHashMap<>();
             missing = new LinkedHashMap<>();
             crafted = new LinkedHashSet<>();
@@ -82,6 +95,8 @@ public final class CraftingPlanner {
         }
 
         private State(State original) {
+            initialItems = original.initialItems;
+            initialBalances = original.initialBalances;
             stock = new LinkedHashMap<>(original.stock);
             missing = new LinkedHashMap<>(original.missing);
             crafted = new LinkedHashSet<>(original.crafted);

@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "blaze=none": {
+      "model": "create_emc:block/energy_heater"
+    },
+    "blaze=smouldering": {
+      "model": "create_emc:block/energy_heater"
+    },
+    "blaze=fading": {
+      "model": "create_emc:block/energy_heater"
+    },
+    "blaze=kindled": {
+      "model": "create_emc:block/energy_heater_hot"
+    },
+    "blaze=seething": {
+      "model": "create_emc:block/energy_heater_super"
+    }
+  }
+}

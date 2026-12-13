@@ -7,6 +7,10 @@ import com.simibubi.create.content.kinetics.KineticNetwork;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
 import dev.createemc.CreateEmc;
 import dev.createemc.tech.FluidFixture;
+import dev.createemc.tech.Prices;
+import dev.createemc.tech.Rules;
+import dev.createemc.tech.Tech;
+import dev.createemc.tech.TechnologyData;
 import com.yaskulsky.equivox.api.capabilities.PECapabilities;
 import com.yaskulsky.equivox.api.capabilities.block_entity.IEmcStorage.EmcAction;
 import com.yaskulsky.equivox.gameObjs.registries.PEBlocks;
@@ -47,6 +51,7 @@ public final class EnergyGameTests {
         var registry = net.minecraft.core.registries.BuiltInRegistries.BLOCK;
         var scenes = java.util.Map.of(
                 "energy_fluid_tank", java.util.List.of(CreateEmc.TANK),
+                "energy_heater", java.util.List.of(CreateEmc.HEATER),
                 "energy_motor", java.util.List.of(CreateEmc.MOTOR),
                 "stress_energy_collector", java.util.List.of(CreateEmc.COLLECTOR),
                 "stress_buffer", java.util.List.of(CreateEmc.MOTOR, CreateEmc.COLLECTOR));
@@ -67,6 +72,180 @@ public final class EnergyGameTests {
                         "Missing block in " + path);
             } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
         }
+        test.succeed();
+    }
+
+    public static void heaterPermissionsAndBoiler(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.HEATER.get());
+        var heater = test.getBlockEntity(POS, HeaterEntity.class);
+        var player = java.util.UUID.randomUUID();
+        install(heater.store(), 64 * UNIT);
+        test.setBlock(POS.above(), AllBlocks.FLUID_TANK.get());
+        heater.tick();
+        test.assertTrue(heater.mode == HeaterEntity.Mode.OFF && heater.store().starBalance() == 64 * UNIT,
+                "Heater starts off");
+        test.assertTrue(!heater.select(player, 3), "Reject unauthorized superheat");
+        TechnologyData.get(test.getLevel()).unlock(player, Tech.SUPERHEAT);
+        test.assertTrue(heater.select(player, 3), "Book unlock");
+        heater.tick();
+        var heat = com.simibubi.create.api.boiler.BoilerHeater.findHeat(test.getLevel(),
+                heater.getBlockPos(), heater.getBlockState());
+        test.assertTrue(heat == 2 && heater.store().starBalance() == 32 * UNIT, "Manual heat even when dry");
+        heater.tick();
+        test.assertTrue(heater.store().starBalance() == 32 * UNIT, "No double billing");
+        heater.select(player, 0);
+        test.assertTrue(heater.boilerHeat() < 0, "No passive heat when disabled");
+        test.succeed();
+    }
+
+    public static void heaterBasin(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.HEATER.get());
+        var heater = test.getBlockEntity(POS, HeaterEntity.class);
+        install(heater.store(), 100 * UNIT);
+        heater.select(java.util.UUID.randomUUID(), 1);
+        test.setBlock(POS.above(), AllBlocks.BASIN.get());
+        var basin = test.getBlockEntity(POS.above(), com.simibubi.create.content.processing.basin.BasinBlockEntity.class);
+        basin.inputInventory.setStackInSlot(0, Items.COPPER_INGOT.getDefaultInstance());
+        basin.inputInventory.setStackInSlot(1, com.simibubi.create.AllItems.ZINC_INGOT.asStack());
+        var recipe = test.getLevel().getServer().getRecipeManager().byKey(net.minecraft.resources.ResourceKey.create(
+                net.minecraft.core.registries.Registries.RECIPE,
+                net.minecraft.resources.Identifier.parse("create:mixing/brass_ingot"))).orElseThrow().value();
+        test.assertTrue(com.simibubi.create.content.processing.basin.BasinRecipe.match(basin, recipe), "Cold start");
+        test.assertTrue(!com.simibubi.create.content.processing.basin.BasinRecipe.apply(basin, recipe),
+                "Simulated heat cannot produce brass");
+        test.assertTrue(heater.store().starBalance() == 100 * UNIT, "No simulation charge");
+        test.setBlock(POS.above(3), AllBlocks.MECHANICAL_MIXER.get());
+        var mixer = test.getBlockEntity(POS.above(3), com.simibubi.create.content.kinetics.mixer.MechanicalMixerBlockEntity.class);
+        test.onEachTick(() -> {
+            if (mixer.getSpeed() == 0) {
+                mixer.setSpeed(128);
+                mixer.onSpeedChanged(0);
+            }
+        });
+        mixer.setSpeed(128);
+        mixer.onSpeedChanged(0);
+        basin.notifyChangeOfContents();
+        test.succeedWhen(() -> {
+            test.assertTrue(basin.inputInventory.getStackInSlot(0).isEmpty(), "Mixer: " + mixer.getSpeed() + " running=" + mixer.running + " ticks=" + mixer.runningTicks + " processing=" + mixer.processingTicks + " emc=" + heater.store().starBalance() + " status=" + heater.store().status);
+            long used = 100 * UNIT - heater.store().starBalance();
+            test.assertTrue(used > 0 && used % heater.fuelRate(1) == 0, "Charge for actual mixing");
+        });
+    }
+
+    public static void heaterPressResumes(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.HEATER.get());
+        var heater = test.getBlockEntity(POS, HeaterEntity.class);
+        heater.select(java.util.UUID.randomUUID(), 1);
+        long cost = heater.fuelRate(1);
+        install(heater.store(), cost);
+        test.setBlock(POS.above(), AllBlocks.BASIN.get());
+        var basin = test.getBlockEntity(POS.above(), com.simibubi.create.content.processing.basin.BasinBlockEntity.class);
+        basin.inputInventory.setStackInSlot(0, Items.BRICK.getDefaultInstance());
+        basin.inputInventory.setStackInSlot(1, Items.CLAY_BALL.getDefaultInstance());
+        test.setBlock(POS.above(3), AllBlocks.MECHANICAL_PRESS.get());
+        var press = test.getBlockEntity(POS.above(3), com.simibubi.create.content.kinetics.press.MechanicalPressBlockEntity.class);
+        test.onEachTick(() -> {
+            if (press.getSpeed() == 0) {
+                press.setSpeed(64);
+                press.onSpeedChanged(0);
+            }
+        });
+        basin.notifyChangeOfContents();
+        test.runAtTickTime(50, () -> {
+            test.assertTrue(heater.store().starBalance() == 0, "Press consumed one tick");
+            test.assertTrue(!basin.inputInventory.getStackInSlot(0).isEmpty(), "No unpaid output");
+            heater.store().change(100 * UNIT);
+        });
+        test.succeedWhen(() -> {
+            test.assertTrue(basin.inputInventory.getStackInSlot(0).isEmpty(), "Press did not resume");
+            test.assertTrue(heater.store().starBalance() < 100 * UNIT, "Press resumed billing");
+        });
+    }
+
+    public static void heaterAutoBoiler(GameTestHelper test) {
+        var player = java.util.UUID.randomUUID();
+        for (var pos : java.util.List.of(POS, POS.east())) {
+            test.setBlock(pos, CreateEmc.HEATER.get());
+            var heater = test.getBlockEntity(pos, HeaterEntity.class);
+            install(heater.store(), 128 * UNIT);
+            heater.select(player, 1);
+        }
+        var first = test.getBlockEntity(POS, HeaterEntity.class);
+        var second = test.getBlockEntity(POS.east(), HeaterEntity.class);
+        TechnologyData.get(test.getLevel()).unlock(player, Tech.ALL);
+        test.setBlock(POS.above(), AllBlocks.FLUID_TANK.get());
+        var tank = test.getBlockEntity(POS.above(), com.simibubi.create.content.fluids.tank.FluidTankBlockEntity.class);
+        test.setBlock(POS.above().east(), AllBlocks.FLUID_TANK.get());
+        var other = test.getBlockEntity(POS.above().east(), com.simibubi.create.content.fluids.tank.FluidTankBlockEntity.class);
+        other.setController(tank.getBlockPos());
+        tank.setWidth(2);
+        tank.setHeight(3);
+        tank.boiler.waterSupply = 30;
+        tank.boiler.attachedEngines = 3;
+        first.tick();
+        test.assertTrue(first.boilerHeat() == 2 && second.boilerHeat() == 1, "Allocate exactly three heat");
+        test.assertTrue(first.rate + second.rate == 48 * UNIT, "Three levels at fixed rates");
+        tank.boiler.updateTemperature(tank);
+        test.assertTrue(tank.boiler.activeHeat == 3, "Create sees all three levels");
+        second.select(java.util.UUID.randomUUID(), 1);
+        test.assertTrue(second.boilerHeat() < 0, "Switching operator clears output");
+        test.succeed();
+    }
+
+    public static void heaterSharedOperation(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.HEATER.get());
+        var heater = test.getBlockEntity(POS, HeaterEntity.class);
+        var player = test.makeMockPlayer(GameType.SURVIVAL);
+        var learned = java.util.UUID.randomUUID();
+        heater.select(learned, 1);
+        install(heater.store(), 64 * UNIT);
+        TechnologyData.get(test.getLevel()).unlock(learned, Tech.ALL);
+        var saved = heater.saveWithoutMetadata(test.getLevel().registryAccess());
+        heater.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, test.getLevel().registryAccess(), saved));
+        test.assertTrue(heater.mode == HeaterEntity.Mode.AUTO && heater.store().starBalance() == 64 * UNIT,
+                "Load mode and star");
+        var menu = heater.createMenu(1, player.getInventory(), player);
+        test.assertTrue(!menu.canSuperheat(), "Viewer cannot unlock superheat");
+        test.setBlock(POS.above(), AllBlocks.FLUID_TANK.get());
+        var tank = test.getBlockEntity(POS.above(), com.simibubi.create.content.fluids.tank.FluidTankBlockEntity.class);
+        tank.setHeight(8);
+        tank.boiler.waterSupply = 20;
+        tank.boiler.attachedEngines = 2;
+        heater.tick();
+        test.assertTrue(heater.boilerHeat() == 2, "Viewing does not replace operator");
+        heater.select(player.getUUID(), 1);
+        test.runAfterDelay(1, () -> {
+            tank.setHeight(8);
+            tank.boiler.waterSupply = 20;
+            tank.boiler.attachedEngines = 2;
+            heater.tick();
+            test.assertTrue(heater.boilerHeat() == 1, "New operator has only normal heat");
+            test.succeed();
+        });
+    }
+
+    public static void heaterFallbackAndPower(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.HEATER.get());
+        var heater = test.getBlockEntity(POS, HeaterEntity.class);
+        var player = java.util.UUID.randomUUID();
+        TechnologyData.get(test.getLevel()).unlock(player, Tech.ALL);
+        heater.select(player, 1);
+        test.setBlock(POS.above(), AllBlocks.ANDESITE_CASING.get());
+        test.setBlock(POS.east(), PEBlocks.RELAY.getBlock());
+        var relay = (com.yaskulsky.equivox.gameObjs.block_entities.RelayMK1BlockEntity)
+                test.getLevel().getBlockEntity(heater.getBlockPos().east());
+        relay.insertEmc(20, EmcAction.EXECUTE);
+        install(heater.store(), 0);
+        heater.tick();
+        test.assertTrue(heater.rate == 0, "Empty star does not fall back to relay");
+        heater.store().slots.clearContent();
+        long before = heater.store().available(false);
+        heater.tick();
+        test.assertTrue(heater.rate == heater.fuelRate(1) && heater.rate > 0, "Default to normal heat");
+        test.assertTrue(heater.fuelRate(2) > 0, "Full technology can price blaze cake");
+        test.assertTrue(heater.store().available(false) == before - heater.rate, "Charge relay");
+        test.assertTrue(com.simibubi.create.content.processing.basin.BasinBlockEntity.getHeatLevelOf(heater.getBlockState())
+                == com.simibubi.create.content.processing.burner.BlazeBurnerBlock.HeatLevel.KINDLED, "Expose heat to other readers");
         test.succeed();
     }
 
@@ -109,6 +288,34 @@ public final class EnergyGameTests {
                 test.assertTrue(test.getLevel().getBlockEntity(pos) == rotary && rotary.store().starBalance() == UNIT
                         && (!rotary.motor || rotary.rpm() == -48), "Keep inventory and speed");
             }
+        }
+        test.succeed();
+    }
+
+    public static void recyclingCannotProfitFromDiscountedLavaBuckets(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.TANK.get());
+        var tank = test.getBlockEntity(POS, TankEntity.class);
+        var level = test.getLevel();
+        var server = level.getServer();
+        var profile = new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "TankTest");
+        var previous = server.getSingleplayerProfile();
+        try {
+            server.setSingleplayerProfile(profile);
+            TechnologyData.get(level).unlock(profile.id(), Tech.ALL);
+            var prices = Prices.get(level, profile.id());
+            long net = prices.stack(new ItemStack(Items.LAVA_BUCKET)) - prices.stack(new ItemStack(Items.BUCKET));
+            test.assertTrue(net > 0 && net < Rules.fluidPrice(Fluids.LAVA), "Discounted lava fixture");
+            install(tank.store(), 0);
+            test.assertTrue(tank.toggle(), "Enable recycling");
+            var lava = new FluidStack(Fluids.LAVA, 250);
+            for (int i = 0; i < 4; i++) {
+                test.assertValueEqual(tank.fill(lava, SIMULATE), 250, "Pipe simulation");
+                test.assertValueEqual(tank.fill(lava, EXECUTE), 250, "Pipe transfer");
+            }
+            test.assertTrue(tank.store().starBalance() > 0 && tank.store().starBalance() <= net * UNIT,
+                    "Account for the returned empty bucket and batch rounding");
+        } finally {
+            server.setSingleplayerProfile(previous);
         }
         test.succeed();
     }

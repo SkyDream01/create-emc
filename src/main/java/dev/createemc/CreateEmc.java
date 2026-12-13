@@ -46,6 +46,11 @@ public final class CreateEmc {
             () -> new BlockEntityType<>(CrateEntity::new, CRATE.get()));
     public static final java.util.function.Supplier<MenuType<CrateMenu>> CRATE_MENU = MENUS.register("energy_crate",
             () -> IMenuTypeExtension.create((id, inventory, buffer) -> new CrateMenu(id, inventory)));
+    public static final net.neoforged.neoforge.registries.DeferredBlock<HeaterBlock> HEATER =
+            BLOCKS.registerBlock("energy_heater", HeaterBlock::new, () -> BlockBehaviour.Properties.ofFullCopy(Blocks.IRON_BLOCK));
+    public static final java.util.function.Supplier<BlockEntityType<HeaterEntity>> HEATER_ENTITY = ENTITIES.register("energy_heater",
+            () -> new BlockEntityType<>(HeaterEntity::new, HEATER.get()));
+
     private static net.neoforged.neoforge.registries.DeferredBlock<DeviceBlock> device(String name, boolean tank) {
         var block = BLOCKS.registerBlock(name, props -> new DeviceBlock(props, tank), () -> BlockBehaviour.Properties.ofFullCopy(Blocks.IRON_BLOCK));
         ITEMS.registerSimpleBlockItem(block);
@@ -71,6 +76,7 @@ public final class CreateEmc {
                         output.accept(MODULE.get());
                         output.accept(TANK.get());
                         output.accept(MOTOR.get());
+                        output.accept(HEATER.get());
                         output.accept(COLLECTOR.get());
                         for (Tech tech : Tech.values()) output.accept(tech.book.get());
                     })
@@ -78,6 +84,9 @@ public final class CreateEmc {
 
     public CreateEmc(IEventBus bus, net.neoforged.fml.ModContainer container) {
         Tech.register(ITEMS);
+        ITEMS.registerSimpleBlockItem(HEATER);
+        bus.addListener((net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent event) ->
+                event.enqueueWork(HeaterBlock::registerHeat));
         NeoForge.EVENT_BUS.addListener(NetworkSettlement::finish);
         container.registerConfig(net.neoforged.fml.config.ModConfig.Type.SYNCED, Rules.SPEC);
         bus.addListener(Prices::configChanged);
@@ -102,7 +111,7 @@ public final class CreateEmc {
     }
 
     private void network(RegisterPayloadHandlersEvent event) {
-        event.registrar("5")
+        event.registrar("6")
                 .playToClient(Prices.Sync.TYPE, Prices.Sync.CODEC, (payload, context) -> payload.apply(context.player()))
                 .playToServer(SetTargetPayload.TYPE, SetTargetPayload.CODEC, (payload, context) -> {
                     if (context.player() instanceof ServerPlayer player && player.containerMenu instanceof CrateMenu menu

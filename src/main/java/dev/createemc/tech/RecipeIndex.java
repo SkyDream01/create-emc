@@ -10,6 +10,7 @@ import com.simibubi.create.content.processing.sequenced.SequencedAssemblyRecipe;
 import com.simibubi.create.foundation.item.CookingFuelHelper;
 import com.yaskulsky.equivox.api.ItemInfo;
 import com.yaskulsky.equivox.shaded.org.apache.commons.math3.fraction.BigFraction;
+import dev.createemc.emc.Knowledge;
 import dev.createemc.tech.Route.*;
 import java.util.*;
 import net.minecraft.core.BlockPos;
@@ -27,6 +28,7 @@ final class RecipeIndex {
     final List<Route> routes = new ArrayList<>();
     final Set<ItemInfo> forbidden = new HashSet<>();
     final Map<ItemInfo, Long> bases = new HashMap<>();
+    final Map<ItemInfo, Long> minimums = new HashMap<>();
     final Map<String, Tech> types = new HashMap<>();
     final Map<String, Long> fluids = Rules.prices(Rules.fluids.get());
 
@@ -76,7 +78,31 @@ final class RecipeIndex {
                 LogUtils.getLogger().warn("Skipping recipe {}: {}", holder.id(), ex.toString());
             }
         }
+        protectConversions();
         if (Rules.debug.get()) LogUtils.getLogger().info("Indexed {} EMC routes", routes.size());
+    }
+
+    // A discounted nugget can be packed and then converted with the Philosopher's Stone.
+    // Derive the smallest safe whole-EMC quote from the actual reversible recipes.
+    private void protectConversions() {
+        for (Item base : List.of(Items.IRON_INGOT, Items.GOLD_INGOT, Items.COPPER_INGOT,
+                Items.NETHERITE_INGOT, Items.DIAMOND, Items.EMERALD)) {
+            var parent = ItemInfo.fromItem(base);
+            long value = Knowledge.value(parent);
+            if (value <= 0) continue;
+            minimums.put(parent, value);
+            for (Route pack : outputs.getOrDefault(parent, List.of())) {
+                int size = pack.inputs().size();
+                if (pack.grid() == null || pack.count() != 1 || size < 2) continue;
+                for (var part : pack.inputs().getFirst().choices()) {
+                    if (pack.inputs().stream().anyMatch(input -> !input.choices().contains(part))) continue;
+                    boolean reversible = outputs.getOrDefault(part, List.of()).stream().anyMatch(reverse ->
+                            reverse.grid() != null && reverse.count() == size && reverse.inputs().size() == 1
+                                    && reverse.inputs().getFirst().choices().contains(parent));
+                    if (reversible) minimums.merge(part, Math.ceilDiv(value, size), Math::max);
+                }
+            }
+        }
     }
 
     private void depend(ItemInfo item, Route route) {
