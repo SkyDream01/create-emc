@@ -9,13 +9,15 @@ Create: EMC 将机械动力（Create）与等价交换（ProjectE）连接起来
 将 `create-emc-1.1.5.jar` 放入游戏的 `mods/` 目录。多人游戏需要在客户端和服务端安装相同版本的模组及前置。可按下方的构建说明从源码生成 JAR。
 升级时请移除旧版 JAR，并同步更新客户端和服务端。
 
-| 依赖 | 版本 |
+| 依赖 | 版本要求 |
 | --- | --- |
-| Minecraft Java 版 | `1.21.1` |
-| Java | `21` |
-| NeoForge | `21.1.230` 或更高的 `21.1.x` 版本，构建和测试使用 `21.1.268` |
-| 机械动力 | [Create `6.0.10`（NeoForge）](https://www.curseforge.com/minecraft/mc-mods/create/files/7963363) |
-| 等价交换 | [ProjectE `1.1.0`（NeoForge）](https://www.curseforge.com/minecraft/mc-mods/projecte/files/6611984) |
+| Minecraft Java 版 | 仅限 `1.21.1` |
+| Java | `21` 或更高 |
+| NeoForge | `21.1.230` 或更高 |
+| 机械动力 | [Create `6.0.10`（NeoForge）](https://www.curseforge.com/minecraft/mc-mods/create/files/7963363) 或更高 |
+| 等价交换 | [ProjectE `1.1.0`（NeoForge）](https://www.curseforge.com/minecraft/mc-mods/projecte/files/6611984) 或更高 |
+
+请选择适用于 Minecraft 1.21.1 的前置模组。NeoForge、Create 和 ProjectE 均不设版本上限。更高版本若改动了相关接口，仍可能需要适配。构建和测试使用 NeoForge `21.1.268`。
 
 ## 物品与配方
 
