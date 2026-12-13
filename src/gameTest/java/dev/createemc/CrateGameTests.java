@@ -25,6 +25,8 @@ import java.util.UUID;
 import moze_intel.projecte.api.ItemInfo;
 import moze_intel.projecte.api.capabilities.PECapabilities;
 import moze_intel.projecte.api.capabilities.block_entity.IEmcStorage.EmcAction;
+import moze_intel.projecte.gameObjs.block_entities.CondenserBlockEntity;
+import moze_intel.projecte.gameObjs.block_entities.RelayMK1BlockEntity;
 import moze_intel.projecte.gameObjs.registries.PEBlocks;
 import moze_intel.projecte.gameObjs.registries.PEItems;
 import net.minecraft.ChatFormatting;
@@ -250,6 +252,36 @@ public final class CrateGameTests {
     }
 
     @GameTest(template = "crate_test")
+    public static void cannonRejectsChangedStockBeforeSpendingEmc(GameTestHelper test) {
+        var f = crate(test, Items.DIAMOND);
+        var c = f.crate;
+        var otherPos = CRATE.east(2);
+        test.setBlock(CRATE.east(), AllBlocks.SCHEMATICANNON.get());
+        test.setBlock(otherPos, CreateEmc.CRATE.get());
+        SchematicannonBlockEntity cannon = test.getBlockEntity(CRATE.east());
+        CrateEntity other = test.getBlockEntity(otherPos);
+        other.slots().setStackInSlot(0, new ItemStack(Items.STONE));
+        var diamond = ItemInfo.fromItem(Items.DIAMOND);
+        Knowledge.learn(test.getLevel(), f.owner, Set.of(diamond));
+        long price = c.prices().exchange(diamond);
+        c.insertEmc(price, EmcAction.EXECUTE);
+        var demands = List.of(new StackRequirement(new ItemStack(Items.STONE), ItemUseType.CONSUME),
+                new StackRequirement(new ItemStack(Items.DIAMOND), ItemUseType.CONSUME));
+        var shot = CannonSupply.planShot(cannon, List.of(c, other), demands);
+        other.automation(Direction.UP).extractItem(0, 1, false);
+        other.automation(Direction.UP).insertItem(0, new ItemStack(Items.GOLD_INGOT), false);
+        test.assertFalse(shot.commit(), "Stale shot must not consume a replaced stack");
+        test.assertValueEqual(total(other, Items.GOLD_INGOT), 1L, "Keep the newly inserted item");
+        test.assertValueEqual(c.getStoredEmc(), price, "No charge on stale supply");
+        other.slots().setStackInSlot(1, new ItemStack(Items.STONE));
+        var retry = CannonSupply.planShot(cannon, List.of(c, other), demands);
+        test.assertTrue(retry.commit() && retry.commit(), "Retry succeeds exactly once");
+        test.assertValueEqual(c.getStoredEmc(), 0L, "One diamond charged");
+        test.assertValueEqual(total(other, Items.STONE), 0L, "One stone consumed");
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
     public static void standaloneCraftsAndLearnsIntermediateAndResult(GameTestHelper test) {
         Fixture fixture = crate(test, Items.STICK);
         CrateEntity crate = fixture.crate;
@@ -463,7 +495,9 @@ public final class CrateGameTests {
         data.unlock(other, Tech.MIX);
         data.unlock(other, Tech.PRESS);
         test.assertValueEqual(Prices.get(level, other).value(sheet), expected, "Unlock order");
-        var copy = TechnologyData.load(data.save(new net.minecraft.nbt.CompoundTag(), level.registryAccess()), level.registryAccess());
+        var saved = data.save(new CompoundTag(), level.registryAccess());
+        saved.put("invalid-owner", new CompoundTag());
+        var copy = TechnologyData.load(saved, level.registryAccess());
         test.assertValueEqual(copy.mask(other), data.mask(other), "Technology save/load");
         test.assertFalse(f.crate.learning().test(sheet), "A technology is not item knowledge");
         test.succeed();
@@ -634,7 +668,7 @@ public final class CrateGameTests {
     }
 
     @GameTest(template = "crate_test")
-    public static void lowerPurchaseKeepsOriginalSale(GameTestHelper test) {
+    public static void personalSaleCannotFundRepeatedExchanges(GameTestHelper test) {
         crate(test, Items.BOOK);
         var player = net.neoforged.neoforge.common.util.FakePlayerFactory.get(test.getLevel(),
                 new com.mojang.authlib.GameProfile(UUID.randomUUID(), "PriceTest"));
@@ -644,22 +678,157 @@ public final class CrateGameTests {
         var prices = Prices.of(player);
         var proxy = moze_intel.projecte.api.proxy.IEMCProxy.INSTANCE;
         var item = prices.extensions().stream().filter(i -> prices.value(i) > 0
-                && proxy.getSellValue(i) > prices.value(i) && i.createStack().getMaxStackSize() >= 2)
+                && proxy.getSellValue(i) > prices.value(i) && prices.sell(i.createStack()) == prices.value(i)
+                && i.createStack().getMaxStackSize() >= 2)
                 .min(java.util.Comparator.comparing(ItemInfo::toString)).orElseThrow();
         long purchase = prices.value(item);
-        long sale = proxy.getSellValue(item);
-        test.assertValueEqual(prices.exchange(item), purchase, "Crate exchange remains available below resale");
+        test.assertValueEqual(prices.exchange(item), purchase, "Crate exchange retains the discount");
         table.getSlot(9).set(item.createStack());
-        test.assertValueEqual(inv.getAvailableEmcAsLong(), sale, "Original ProjectE sale price");
-        inv.writeIntoOutputSlot(0, item.createStack());
-        var bought = table.getSlot(11).remove(1);
-        test.assertTrue(bought.is(item.getItem()), "Discounted output is available");
-        test.assertValueEqual(inv.getAvailableEmcAsLong(), sale - purchase, "Deduct only personal EMC");
+        test.assertValueEqual(inv.getAvailableEmcAsLong(), purchase, "Fire slot caps even a fresh sample");
+        for (int i = 0; i < 5; i++) {
+            inv.writeIntoOutputSlot(0, item.createStack());
+            var bought = table.getSlot(11).remove(1);
+            test.assertTrue(bought.is(item.getItem()), "Discounted output is available");
+            test.assertValueEqual(inv.getAvailableEmcAsLong(), 0L, "Deduct only personal EMC");
+            table.getSlot(9).set(bought);
+            test.assertValueEqual(inv.getAvailableEmcAsLong(), purchase, "No profit on resale");
+        }
         var source = table.getSlot(27);
-        source.set(bought.copyWithCount(2));
+        source.set(item.createStack().copyWithCount(2));
         table.quickMoveStack(player, 27);
         test.assertTrue(!source.hasItem(), "Shift sale consumes both items");
-        test.assertValueEqual(inv.getAvailableEmcAsLong(), sale * 3 - purchase, "Original sale price on shift click");
+        test.assertValueEqual(inv.getAvailableEmcAsLong(), purchase * 3, "Shift sale caps each item");
+        FluidFixture.run(() -> {
+            var diamond = new ItemStack(Items.DIAMOND);
+            test.assertTrue(proxy.getSellValue(diamond) < prices.stack(diamond), "Fixture applies a loss");
+            test.assertValueEqual(prices.sell(diamond), proxy.getSellValue(diamond), "Keep lower ProjectE payout");
+        });
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void batchRoundingDoesNotMintEmc(GameTestHelper test) {
+        var f = crate(test, Items.OAK_PLANKS);
+        TechnologyData.get(test.getLevel()).unlock(f.owner, Tech.CUT);
+        var p = f.crate.prices();
+        long log = p.stack(new ItemStack(Items.STRIPPED_OAK_LOG));
+        long plank = p.sell(new ItemStack(Items.OAK_PLANKS));
+        test.assertTrue(plank > 0 && plank * 6 <= log, "Six planks cannot pay more than one log");
+        test.assertValueEqual(p.stack(new ItemStack(Items.OAK_PLANKS)), Math.ceilDiv(log, 6L), "Keep purchase rounding");
+        test.assertTrue(p.sell(new ItemStack(Items.STICK)) * 12 <= log, "Crafting sticks cannot restore rounded EMC");
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void pricedBatchesRespectInputBudget(GameTestHelper test) {
+        var f = crate(test, Items.DIAMOND);
+        for (var tech : new Tech[] {null, Tech.CUT, Tech.ALL}) {
+            if (tech != null) TechnologyData.get(test.getLevel()).unlock(f.owner, tech);
+            var prices = f.crate.prices();
+            int checked = 0;
+            for (var item : BuiltInRegistries.ITEM) {
+                if (item == Items.AIR) continue;
+                var info = ItemInfo.fromItem(item);
+                var routes = prices.routes(info);
+                if (routes.isEmpty()) continue;
+                var payout = BigInteger.valueOf(prices.sell(info.createStack()));
+                for (var route : routes) {
+                    var cost = route.cost(prices::value);
+                    if (cost == null) continue;
+                    var income = payout.multiply(BigInteger.valueOf(route.count()));
+                    if (route.returned() != null) income = income.add(BigInteger.valueOf(prices.sell(route.returned().createStack()))
+                            .multiply(BigInteger.valueOf(route.returnedCount())));
+                    var budget = cost.multiply(route.attempts());
+                    test.assertTrue(income.multiply(budget.getDenominator()).compareTo(budget.getNumerator()) <= 0,
+                            info + " returns " + income + " for " + budget + " EMC");
+                    checked++;
+                }
+            }
+            test.assertTrue(checked > 100, "Recipe audit must cover the loaded pack");
+            com.mojang.logging.LogUtils.getLogger().info("Checked {} priced routes at {}", checked, tech == null ? "base" : tech);
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void conversionMaterialsKeepTheirValue(GameTestHelper test) {
+        var f = crate(test, Items.GOLD_NUGGET);
+        var c = f.crate;
+        var level = test.getLevel();
+        TechnologyData.get(level).unlock(f.owner, Tech.ALL);
+        var prices = c.prices();
+        for (var item : List.of(Items.GOLD_INGOT, Items.IRON_INGOT, Items.COPPER_INGOT, Items.DIAMOND, Items.EMERALD)) {
+            var info = ItemInfo.fromItem(item);
+            test.assertValueEqual(prices.exchange(info), Knowledge.value(info), "Keep base value of " + item);
+        }
+        for (var item : List.of(Items.GOLD_INGOT, Items.IRON_INGOT, Items.COPPER_INGOT)) {
+            var ingot = ItemInfo.fromItem(item);
+            var nugget = prices.routes(ingot).stream().filter(r -> r.grid() != null && r.inputs().size() == 9
+                            && r.inputs().stream().allMatch(i -> i.choices().equals(r.inputs().getFirst().choices())))
+                    .findFirst().orElseThrow().inputs().getFirst().choices().getFirst();
+            test.assertTrue(prices.exchange(nugget) * 9 >= prices.sell(ingot.createStack()), "Packing " + item);
+            test.assertTrue(prices.sell(nugget.createStack()) * 9 <= prices.exchange(ingot), "Unpacking " + item);
+        }
+        c.slots().setStackInSlot(CrateEntity.MODULE, CreateEmc.MODULE.get().getDefaultInstance());
+        Knowledge.learn(level, f.owner, Set.of(ItemInfo.fromItem(Items.RED_SAND)));
+        c.insertEmc(27, EmcAction.EXECUTE);
+        test.assertTrue(c.planner().craftOnce(c.snapshot(), c.target()) == null, "No cheap virtual red sand washing");
+        c.slots().setStackInSlot(0, new ItemStack(Items.GOLD_INGOT));
+        var plan = c.planner().craftOnce(c.snapshot(), c.target());
+        test.assertTrue(plan != null && c.commit(plan), "Existing ingots can still be unpacked");
+        test.assertValueEqual(total(c, Items.GOLD_NUGGET), 9L, "All nuggets returned");
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void automatedSalesRespectSingleplayerPrices(GameTestHelper test) {
+        var f = crate(test, Items.BOOK);
+        var level = test.getLevel();
+        TechnologyData.get(level).unlock(f.owner, Tech.ALL);
+        var prices = f.crate.prices();
+        var proxy = moze_intel.projecte.api.proxy.IEMCProxy.INSTANCE;
+        var item = prices.extensions().stream().filter(i -> prices.value(i) > 0
+                && proxy.getSellValue(i) > prices.value(i) && proxy.getSellValue(i) < 8192 && prices.sell(i.createStack()) > 0)
+                .min(java.util.Comparator.comparing(ItemInfo::toString)).orElseThrow();
+        long price = prices.exchange(item);
+        Knowledge.learn(level, f.owner, Set.of(item));
+        f.crate.setTarget(item.createStack());
+        f.crate.insertEmc(price * 3, EmcAction.EXECUTE);
+        var hopper = f.crate.automation(Direction.UP);
+        var server = level.getServer();
+        var previous = server.getSingleplayerProfile();
+        try {
+            server.setSingleplayerProfile(new com.mojang.authlib.GameProfile(f.owner, "SoloTest"));
+            var pos = CRATE.east();
+            for (var block : List.of(PEBlocks.CONDENSER.getBlock(), PEBlocks.CONDENSER_MK2.getBlock())) {
+                test.setBlock(pos, block);
+                CondenserBlockEntity condenser = test.getBlockEntity(pos);
+                condenser.setLockInfoFromPacket(ItemInfo.fromItem(Items.DIAMOND));
+                condenser.requiredEmc = 8192;
+                condenser.getInput().setStackInSlot(0, hopper.extractItem(CrateEntity.STORAGE, 1, false));
+                CondenserBlockEntity.tickServer(level, condenser.getBlockPos(), condenser.getBlockState(), condenser);
+                test.assertValueEqual(condenser.getStoredEmc(), prices.sell(item.createStack()), "No condenser markup");
+                var unsellable = new ItemStack(Items.BLACKSTONE_SLAB);
+                test.assertValueEqual(prices.sell(unsellable), 0L, "A half-EMC slab has no whole payout");
+                condenser.getInput().setStackInSlot(0, unsellable);
+                CondenserBlockEntity.tickServer(level, condenser.getBlockPos(), condenser.getBlockState(), condenser);
+                test.assertTrue(condenser.getInput().getStackInSlot(0).is(Items.BLACKSTONE_SLAB),
+                        "Do not destroy zero-payout inputs");
+                var nugget = ItemInfo.fromItem(Items.GOLD_NUGGET);
+                condenser.setLockInfoFromPacket(nugget);
+                condenser.requiredEmc = Knowledge.value(nugget);
+                CondenserBlockEntity.tickServer(level, condenser.getBlockPos(), condenser.getBlockState(), condenser);
+                test.assertValueEqual(condenser.requiredEmc, prices.exchange(nugget), "Condenser respects the packing floor");
+            }
+            test.setBlock(pos, PEBlocks.RELAY.getBlock());
+            RelayMK1BlockEntity relay = test.getBlockEntity(pos);
+            relay.getInput().insertItem(0, hopper.extractItem(CrateEntity.STORAGE, 1, false), false);
+            RelayMK1BlockEntity.tickServer(level, relay.getBlockPos(), relay.getBlockState(), relay);
+            test.assertValueEqual(relay.getStoredEmc(), prices.sell(item.createStack()), "No relay markup");
+            test.assertValueEqual(f.crate.getStoredEmc(), 0L, "Paid for all three extractions");
+        } finally {
+            server.setSingleplayerProfile(previous);
+        }
         test.succeed();
     }
 

@@ -5,6 +5,10 @@ import com.simibubi.create.content.kinetics.KineticNetwork;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
 import dev.createemc.CreateEmc;
 import dev.createemc.tech.FluidFixture;
+import dev.createemc.tech.Prices;
+import dev.createemc.tech.Rules;
+import dev.createemc.tech.Tech;
+import dev.createemc.tech.TechnologyData;
 import moze_intel.projecte.api.capabilities.PECapabilities;
 import moze_intel.projecte.api.capabilities.block_entity.IEmcStorage.EmcAction;
 import moze_intel.projecte.gameObjs.registries.PEBlocks;
@@ -91,6 +95,35 @@ public final class EnergyGameTests {
                 test.assertTrue(test.getLevel().getBlockEntity(pos) == rotary && rotary.store().starBalance() == UNIT
                         && (!rotary.motor || rotary.rpm() == -48), "Keep inventory and speed");
             }
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void recyclingCannotProfitFromDiscountedLavaBuckets(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.TANK.get());
+        TankEntity tank = test.getBlockEntity(POS);
+        var level = test.getLevel();
+        var server = level.getServer();
+        var profile = new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "TankTest");
+        var previous = server.getSingleplayerProfile();
+        try {
+            server.setSingleplayerProfile(profile);
+            TechnologyData.get(level).unlock(profile.getId(), Tech.ALL);
+            var prices = Prices.get(level, profile.getId());
+            long net = prices.stack(new ItemStack(Items.LAVA_BUCKET)) - prices.stack(new ItemStack(Items.BUCKET));
+            test.assertTrue(net > 0 && net < Rules.fluidPrice(Fluids.LAVA), "Discounted lava fixture");
+            install(tank.store(), 0);
+            test.assertTrue(tank.toggle(), "Enable recycling");
+            var lava = new FluidStack(Fluids.LAVA, 250);
+            for (int i = 0; i < 4; i++) {
+                test.assertValueEqual(tank.fill(lava, SIMULATE), 250, "Pipe simulation");
+                test.assertValueEqual(tank.fill(lava, EXECUTE), 250, "Pipe transfer");
+            }
+            test.assertTrue(tank.store().starBalance() > 0 && tank.store().starBalance() <= net * UNIT,
+                    "Account for the returned empty bucket and batch rounding");
+        } finally {
+            server.setSingleplayerProfile(previous);
         }
         test.succeed();
     }

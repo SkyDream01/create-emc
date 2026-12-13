@@ -102,7 +102,7 @@ public final class CreateEmc {
     }
 
     private void network(RegisterPayloadHandlersEvent event) {
-        event.registrar("5")
+        event.registrar("6")
                 .playToClient(Prices.Sync.TYPE, Prices.Sync.CODEC, (payload, context) -> payload.apply(context.player()))
                 .playToServer(SetTargetPayload.TYPE, SetTargetPayload.CODEC, (payload, context) -> {
                     if (context.player() instanceof ServerPlayer player && player.containerMenu instanceof CrateMenu menu

@@ -152,5 +152,5 @@
   "create_emc.tech.direct": "直接兑换",
   "create_emc.tech.made": "自动制造",
   "create_emc.tech.stock": "箱内库存",
-  "create_emc.tech.sell": "ProjectE 回收价：%s EMC"
+  "create_emc.tech.sell": "实际回收价：%s EMC"
 }

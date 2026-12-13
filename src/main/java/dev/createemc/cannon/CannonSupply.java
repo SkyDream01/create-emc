@@ -186,6 +186,14 @@ public final class CannonSupply {
                     return false;
                 }
             }
+            // An external extraction can also change a neighbouring crate. Check every
+            // physical reservation again before charging the single EMC supplier.
+            for (var entry : allocation.crates.entrySet()) {
+                if (entry.getKey() != supplier && !entry.getKey().canFit(entry.getValue())) {
+                    extracted.forEach(this::returnItem);
+                    return false;
+                }
+            }
             if (supplier != null && !supplier.commit(plan)) {
                 extracted.forEach(this::returnItem);
                 return false;

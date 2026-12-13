@@ -2,16 +2,19 @@ package dev.createemc.energy;
 
 import com.simibubi.create.api.equipment.goggles.IHaveGoggleInformation;
 import dev.createemc.CreateEmc;
-import java.util.List;
-import net.minecraft.network.chat.Component;
-import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
-import net.minecraft.world.level.block.Block;
+import dev.createemc.tech.Prices;
 import dev.createemc.tech.Rules;
+import java.util.List;
+import moze_intel.projecte.api.ItemInfo;
 import moze_intel.projecte.utils.EMCHelper;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.fluids.FluidStack;
@@ -59,11 +62,22 @@ public final class TankEntity extends BlockEntity implements Device, IFluidHandl
     }
 
     // Clamp before multiplying. A single mB above storage capacity cannot be traded.
-    private static long perMb(FluidStack fluid, boolean sell) {
+    private long perMb(FluidStack fluid, boolean sell) {
         if (fluid.isEmpty()) return -1;
         long price = Rules.fluidPrice(fluid.getFluid());
         if (price < 0) return -1;
-        if (sell) price = Math.min(price, EMCHelper.getEmcSellValue(price));
+        if (sell && price > 0) {
+            price = Math.min(price, EMCHelper.getEmcSellValue(price));
+            // Draining a discounted bucket leaves its empty shell with the player.
+            var bucket = fluid.getFluid().getBucket();
+            var prices = Prices.singleplayer(level);
+            if (prices != null && bucket != null && bucket != Items.AIR) {
+                var full = ItemInfo.fromItem(bucket);
+                long empty = prices.value(ItemInfo.fromItem(Items.BUCKET));
+                if (empty > 0 && prices.value(full) > 0)
+                    price = Math.min(price, Math.max(0, prices.saleLimit(full) - empty));
+            }
+        }
         return Math.min(Long.MAX_VALUE / (UNIT / 1000), price) * (UNIT / 1000);
     }
 

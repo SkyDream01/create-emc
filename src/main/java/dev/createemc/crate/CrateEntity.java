@@ -138,7 +138,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         else if (crate.commit(plan)) crate.status = 0;
     }
 
-    public State snapshot() { return new State(storage()).balances(balances); }
+    public State snapshot() { return new State(storage(), balances); }
 
     public Prices prices() { return Prices.get((ServerLevel)level, owner); }
 
@@ -172,7 +172,9 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
     }
 
     private List<ItemStack> pack(State plan) {
+        if (isRemoved()) return null;
         var inventory = storage();
+        if (!plan.matchesInputs(inventory, balances)) return null;
         Map<ItemInfo, Long> left = new HashMap<>(plan.stock());
         for (int slot = 0; slot < inventory.size(); slot++) {
             ItemStack stack = inventory.get(slot);

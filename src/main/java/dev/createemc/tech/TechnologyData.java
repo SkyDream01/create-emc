@@ -47,9 +47,16 @@ public final class TechnologyData extends SavedData {
     public static TechnologyData load(CompoundTag tag, HolderLookup.Provider registries) {
         var data = new TechnologyData();
         for (String key : tag.getAllKeys()) {
+            UUID id;
+            try {
+                id = UUID.fromString(key);
+            } catch (IllegalArgumentException ignored) {
+                com.mojang.logging.LogUtils.getLogger().warn("Ignoring invalid technology owner {}", key);
+                continue;
+            }
             var set = EnumSet.noneOf(Tech.class);
             for (Tech tech : Tech.values()) if (tag.getCompound(key).getBoolean(tech.id())) set.add(tech);
-            data.players.put(UUID.fromString(key), set);
+            data.players.put(id, set);
         }
         return data;
     }

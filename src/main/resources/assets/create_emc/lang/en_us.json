@@ -152,5 +152,5 @@
   "create_emc.tech.direct": "Exchange",
   "create_emc.tech.made": "Manufacture",
   "create_emc.tech.stock": "In storage",
-  "create_emc.tech.sell": "ProjectE sell price: %s EMC"
+  "create_emc.tech.sell": "Effective sell price: %s EMC"
 }
