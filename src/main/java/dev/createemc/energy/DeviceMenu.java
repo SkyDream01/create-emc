@@ -12,13 +12,15 @@ import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
 public final class DeviceMenu extends AbstractContainerMenu {
-    public enum Kind { TANK, MOTOR, COLLECTOR }
+    public enum Kind { TANK, MOTOR, COLLECTOR, HEATER }
     final Kind kind;
     private final Device device;
-    private final SimpleContainerData data = new SimpleContainerData(11);
+    private final SimpleContainerData data = new SimpleContainerData(12);
+    private final Player viewer;
     private final int size;
 
     static Kind kind(Device device) {
+        if (device instanceof HeaterEntity) return Kind.HEATER;
         return device instanceof TankEntity ? Kind.TANK : device.exports() ? Kind.COLLECTOR : Kind.MOTOR;
     }
 
@@ -28,6 +30,7 @@ public final class DeviceMenu extends AbstractContainerMenu {
     private DeviceMenu(int id, Inventory inventory, Kind kind, Device device) {
         super(CreateEmc.DEVICE_MENU.get(), id);
         this.kind = kind;
+        viewer = inventory.player;
         this.device = device;
         size = kind == Kind.TANK ? 2 : 1;
         var items = device == null ? new SimpleContainer(size) : device.store().slots;
@@ -84,7 +87,11 @@ public final class DeviceMenu extends AbstractContainerMenu {
         put(0, device.store().starBalance());
         data.set(8, device.store().status.ordinal());
         data.set(9, device.exports() ? 1 : 0);
-        if (device instanceof RotaryEntity rotary) {
+        if (device instanceof HeaterEntity heater) {
+            put(4, heater.rate);
+            data.set(10, heater.mode.ordinal());
+            data.set(11, heater.unlocked(viewer.getUUID()) ? 1 : 0);
+        } else if (device instanceof RotaryEntity rotary) {
             put(4, rotary.work);
             data.set(10, rotary.motor ? rotary.rpm() : Math.round(Math.abs(rotary.getTheoreticalSpeed())));
         } else if (device instanceof TankEntity tank) {
@@ -94,6 +101,7 @@ public final class DeviceMenu extends AbstractContainerMenu {
         }
     }
 
+    boolean canSuperheat() { return data.get(11) != 0; }
     double balance() { return (double) read(0) / EnergyStore.UNIT; }
     long work() { return read(4); }
     EnergyStore.Status status() { return EnergyStore.Status.values()[data.get(8)]; }
@@ -114,6 +122,7 @@ public final class DeviceMenu extends AbstractContainerMenu {
 
     @Override public boolean clickMenuButton(Player player, int button) {
         if (!stillValid(player)) return false;
+        if (device instanceof HeaterEntity heater) return heater.select(player.getUUID(), button);
         if (device instanceof TankEntity tank && button == 0) return tank.toggle();
         if (device instanceof RotaryEntity rotary && rotary.motor && button >= 1 && button <= 512) {
             rotary.speedSetting.setValue(button <= 256 ? button : 256 - button);

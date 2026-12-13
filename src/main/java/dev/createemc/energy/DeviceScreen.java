@@ -20,6 +20,7 @@ import net.neoforged.neoforge.fluids.FluidStack;
 public final class DeviceScreen extends AbstractContainerScreen<DeviceMenu> {
     private final DecimalFormat number = new DecimalFormat("#,##0.###");
     private Button mode;
+    private final Button[] heat = new Button[4];
 
     @SubscribeEvent public static void register(RegisterMenuScreensEvent event) {
         event.register(CreateEmc.DEVICE_MENU.get(), DeviceScreen::new);
@@ -44,6 +45,13 @@ public final class DeviceScreen extends AbstractContainerScreen<DeviceMenu> {
 
     @Override protected void init() {
         super.init();
+        if (menu.kind == DeviceMenu.Kind.HEATER) {
+            for (int i = 0; i < heat.length; i++) {
+                int index = i;
+                heat[i] = addRenderableWidget(Button.builder(label("heat_" + i), b -> send(index))
+                        .bounds(leftPos + 8 + i * 44, topPos + 29, 43, 20).build());
+            }
+        }
         if (menu.kind == DeviceMenu.Kind.TANK) {
             mode = addRenderableWidget(Button.builder(Component.empty(), b -> send(0))
                     .bounds(leftPos + 10, topPos + 29, 71, 20).build());
@@ -124,6 +132,16 @@ public final class DeviceScreen extends AbstractContainerScreen<DeviceMenu> {
 
     @Override public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         if (mode != null) mode.setMessage(label(menu.exporting() ? "recycle" : "condense"));
+        if (menu.kind == DeviceMenu.Kind.HEATER) {
+            for (int i = 0; i < heat.length; i++) {
+                boolean locked = i == 3 && !menu.canSuperheat();
+                heat[i].active = !locked;
+                heat[i].setMessage(label("heat_" + i).copy().withColor(i == menu.setting() ? 0xffd06a : 0xffffff));
+                if (locked && heat[i].getTooltip() == null)
+                    heat[i].setTooltip(net.minecraft.client.gui.components.Tooltip.create(label("locked")));
+                if (!locked) heat[i].setTooltip(null);
+            }
+        }
         super.render(g, mouseX, mouseY, partialTick);
         renderTooltip(g, mouseX, mouseY);
     }
@@ -150,13 +168,16 @@ public final class DeviceScreen extends AbstractContainerScreen<DeviceMenu> {
         String balance = menu.getSlot(0).hasItem() ? number.format(menu.balance()) + " EMC" : label("no_star").getString();
         g.drawString(font, balance, 206 - font.width(balance), 11, 0xffffce69, false);
         var star = label(menu.exporting() ? "charge" : "discharge");
-        g.drawString(font, star, 184 - font.width(star), 35, 0xff312e29, false);
+        if (menu.kind != DeviceMenu.Kind.HEATER) g.drawString(font, star, 184 - font.width(star), 35, 0xff312e29, false);
         if (menu.kind == DeviceMenu.Kind.TANK) {
             var fluid = new FluidStack(BuiltInRegistries.FLUID.byId(menu.setting()), (int) menu.work());
             var name = fluid.isEmpty() ? Component.literal("—") : fluid.getHoverName();
             g.drawString(font, name, 13, 61, 0xffc1ebe9, false);
             g.drawString(font, number.format(menu.work()) + " mB", 13, 73, 0xffeeeeee, false);
             g.drawString(font, label(menu.exporting() ? "ignored" : "sample"), 120, 73, 0xffeeeeee, false);
+        } else if (menu.kind == DeviceMenu.Kind.HEATER) {
+            g.drawString(font, label("heat_mode").copy().append(label("heat_" + menu.setting())), 13, 61, 0xffc1ebe9, false);
+            g.drawString(font, number.format((double) menu.work() / EnergyStore.UNIT) + " EMC/t", 13, 73, 0xffeeeeee, false);
         } else {
             boolean motor = menu.kind == DeviceMenu.Kind.MOTOR;
             int rpm = dragging == 0 ? menu.setting() : dragging;

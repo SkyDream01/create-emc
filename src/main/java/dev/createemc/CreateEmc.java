@@ -46,6 +46,11 @@ public final class CreateEmc {
             () -> BlockEntityType.Builder.of(CrateEntity::new, CRATE.get()).build(null));
     public static final java.util.function.Supplier<MenuType<CrateMenu>> CRATE_MENU = MENUS.register("energy_crate",
             () -> IMenuTypeExtension.create((id, inventory, buffer) -> new CrateMenu(id, inventory)));
+    public static final net.neoforged.neoforge.registries.DeferredBlock<HeaterBlock> HEATER =
+            BLOCKS.register("energy_heater", HeaterBlock::new);
+    public static final java.util.function.Supplier<BlockEntityType<HeaterEntity>> HEATER_ENTITY = ENTITIES.register("energy_heater",
+            () -> BlockEntityType.Builder.of(HeaterEntity::new, HEATER.get()).build(null));
+
     private static net.neoforged.neoforge.registries.DeferredBlock<DeviceBlock> device(String name, boolean tank) {
         var block = BLOCKS.register(name, () -> new DeviceBlock(BlockBehaviour.Properties.ofFullCopy(Blocks.IRON_BLOCK), tank));
         ITEMS.registerSimpleBlockItem(block);
@@ -71,6 +76,7 @@ public final class CreateEmc {
                         output.accept(MODULE.get());
                         output.accept(TANK.get());
                         output.accept(MOTOR.get());
+                        output.accept(HEATER.get());
                         output.accept(COLLECTOR.get());
                         for (Tech tech : Tech.values()) output.accept(tech.book.get());
                     })
@@ -78,6 +84,9 @@ public final class CreateEmc {
 
     public CreateEmc(IEventBus bus, net.neoforged.fml.ModContainer container) {
         Tech.register(ITEMS);
+        ITEMS.registerSimpleBlockItem(HEATER);
+        bus.addListener((net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent event) ->
+                event.enqueueWork(HeaterBlock::registerHeat));
         NeoForge.EVENT_BUS.addListener(NetworkSettlement::finish);
         container.registerConfig(net.neoforged.fml.config.ModConfig.Type.SERVER, Rules.SPEC);
         bus.addListener(Prices::configChanged);

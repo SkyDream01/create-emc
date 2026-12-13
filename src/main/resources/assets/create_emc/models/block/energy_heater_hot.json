@@ -1,0 +1,6 @@
+{
+  "parent": "create_emc:block/energy_heater",
+  "textures": {
+    "core": "minecraft:block/magma"
+  }
+}

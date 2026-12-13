@@ -3,6 +3,8 @@ package dev.createemc.ponder;
 import com.simibubi.create.content.fluids.tank.FluidTankBlockEntity;
 import com.simibubi.create.foundation.ponder.CreateSceneBuilder;
 import dev.createemc.energy.TankEntity;
+import dev.createemc.CreateEmc;
+import com.simibubi.create.content.processing.burner.BlazeBurnerBlock;
 import moze_intel.projecte.gameObjs.registries.PEItems;
 import net.createmod.catnip.math.Pointing;
 import net.createmod.ponder.api.scene.SceneBuilder;
@@ -31,6 +33,34 @@ final class EnergyScenes {
     private static void explain(SceneBuilder scene, SceneBuildingUtil util, BlockPos target, String text) {
         scene.overlay().showOutlineWithText(util.select().position(target), 105).attachKeyFrame()
                 .pointAt(util.vector().blockSurface(target, Direction.WEST)).placeNearTarget().text(text);
+    }
+
+    static void heater(SceneBuilder builder, SceneBuildingUtil util) {
+        var scene = start(builder, "energy_heater", "Heating with EMC");
+        var heater = util.grid().at(2, 1, 2);
+        var basin = heater.above();
+        var mixer = heater.above(3);
+        var block = CreateEmc.HEATER.get().defaultBlockState();
+        scene.world().showSection(util.select().position(heater), Direction.DOWN);
+        scene.idle(12);
+        star(scene, util, heater);
+        explain(scene, util, heater, "Place the heater below a basin. Open it and insert a charged Klein Star, or connect a relay or collector directly.");
+        scene.idle(115);
+        scene.world().showSection(util.select().fromTo(basin, mixer), Direction.DOWN);
+        scene.world().setKineticSpeed(util.select().position(mixer), 64);
+        scene.idle(16);
+        scene.world().setBlock(heater, block.setValue(BlazeBurnerBlock.HEAT_LEVEL, BlazeBurnerBlock.HeatLevel.KINDLED), false);
+        explain(scene, util, basin, "Select Auto. A powered mixer uses EMC only while processing a heated recipe.");
+        scene.idle(115);
+        scene.world().setBlock(heater, block.setValue(BlazeBurnerBlock.HEAT_LEVEL, BlazeBurnerBlock.HeatLevel.SEETHING), false);
+        explain(scene, util, heater, "Learn Superheating to unlock blue heat. Auto follows the last player who selected it.");
+        scene.idle(115);
+        scene.world().hideSection(util.select().fromTo(basin, mixer), Direction.UP);
+        scene.idle(18);
+        scene.world().setBlock(basin, com.simibubi.create.AllBlocks.FLUID_TANK.getDefaultState(), false);
+        scene.world().showSection(util.select().position(basin), Direction.DOWN);
+        explain(scene, util, heater, "Under a boiler, Auto shares the heat demand. Manual modes keep spending EMC even when the boiler runs dry.");
+        scene.idle(115);
     }
 
     static void tank(SceneBuilder builder, SceneBuildingUtil util) {
