@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["#  ", "## ", "###"],
+  "key": { "#": { "item": "minecraft:dirt" } },
+  "result": { "id": "minecraft:jigsaw", "count": 4 }
+}

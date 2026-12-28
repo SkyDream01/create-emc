@@ -13,6 +13,9 @@ public interface Device extends MenuProvider {
     boolean exports();
     void saveDevice(CompoundTag tag, HolderLookup.Provider registries);
 
+    // Only non-default settings and stored fluid belong on the item. Slots drop separately.
+    default void saveDrop(CompoundTag tag, HolderLookup.Provider registries) {}
+
     @Override default Component getDisplayName() {
         return ((BlockEntity) this).getBlockState().getBlock().getName();
     }

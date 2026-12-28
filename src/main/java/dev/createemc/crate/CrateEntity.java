@@ -55,7 +55,11 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
     private long buffer;
     private boolean running;
     private int status;
-    private final ItemStackHandler slots = new ItemStackHandler(SLOTS) {
+
+    // Client-side menu prediction and the server must agree on shift-click destinations.
+    static class CrateSlots extends ItemStackHandler {
+        CrateSlots() { super(SLOTS); }
+
         @Override public int getSlotLimit(int slot) { return slot >= STORAGE ? 1 : 64; }
 
         @Override public boolean isItemValid(int slot, ItemStack stack) {
@@ -66,7 +70,9 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
                 default -> true;
             };
         }
+    }
 
+    private final ItemStackHandler slots = new CrateSlots() {
         @Override protected void onContentsChanged(int slot) {
             if (slot == TARGET || (slot == MODULE && !hasModule())) running = false;
             status = 0;
@@ -186,7 +192,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
     }
 
     private List<ItemStack> pack(State plan) {
-        if (isRemoved()) return null;
+        if (isRemoved() || (!plan.made().isEmpty() && !hasModule())) return null;
         var inventory = storage();
         if (!plan.matchesInputs(inventory, balances)) return null;
         Map<ItemInfo, Long> left = new HashMap<>(plan.stock());
@@ -283,6 +289,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         return amount < 0 ? insertEmc(amount == Long.MIN_VALUE ? Long.MAX_VALUE : -amount, action) : 0;
     }
     @Override public long insertEmc(long amount, EmcAction action) {
+        if (isRemoved()) return 0;
         long accepted = Math.min(Math.max(0, amount), getNeededEmc());
         if (action.execute() && accepted > 0) {
             buffer += accepted;
@@ -319,6 +326,14 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         tag.put("OutputMark", outputMark.saveOptional(registries));
         tag.put("Items", slots.serializeNBT(registries));
         if (owner != null) tag.putUUID("Owner", owner);
+        tag.putBoolean("Running", running);
+        saveBalances(tag, registries);
+    }
+
+    // The inventory drops separately. Paid but unused process inputs travel with the crate.
+    void saveBalances(CompoundTag tag, HolderLookup.Provider registries) {
+        if (buffer > 0) tag.putLong("Buffer", buffer);
+        if (balances.isEmpty()) return;
         ListTag credits = new ListTag();
         balances.forEach((item, fraction) -> {
             CompoundTag balance = new CompoundTag();
@@ -328,8 +343,6 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
             credits.add(balance);
         });
         tag.put("ProcessCredits", credits);
-        tag.putLong("Buffer", buffer);
-        tag.putBoolean("Running", running);
     }
 
     @Override protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
@@ -357,12 +370,13 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
             byte[] d = credit.getByteArray("D");
             if (n.length == 0 || d.length == 0 || n.length > 256 || d.length > 256) continue;
             BigInteger num = new BigInteger(n), den = new BigInteger(d);
-            if (num.signum() > 0 && den.compareTo(num) > 0)
+            if (num.signum() > 0 && den.compareTo(num) > 0 && credit.contains("Item", Tag.TAG_COMPOUND))
                 ItemStack.parse(registries, credit.get("Item")).ifPresent(stack ->
                         balances.put(ItemInfo.fromStack(stack), new BigFraction(num, den)));
         }
         buffer = Math.max(0, tag.getLong("Buffer"));
-        running = tag.getBoolean("Running");
+        running = tag.getBoolean("Running") && hasModule() && !target().isEmpty();
+        status = 0;
     }
 
     private final class AutomationInventory implements IItemHandler {
@@ -372,7 +386,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
 
         @Override public int getSlots() { return virtual ? STORAGE + 1 : STORAGE; }
         @Override public ItemStack getStackInSlot(int slot) {
-            if (isRemoved()) return ItemStack.EMPTY;
+            if (isRemoved() || slot < 0) return ItemStack.EMPTY;
             if (slot < STORAGE) return slots.getStackInSlot(slot);
             if (!virtual || slot != STORAGE) return ItemStack.EMPTY;
             ItemStack item = automationTarget();
@@ -380,10 +394,10 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
             return exchange == null ? ItemStack.EMPTY : item.copyWithCount(exchange.count());
         }
         @Override public ItemStack insertItem(int slot, ItemStack stack, boolean simulate) {
-            return !isRemoved() && slot < STORAGE ? slots.insertItem(slot, stack, simulate) : stack;
+            return isItemValid(slot, stack) ? slots.insertItem(slot, stack, simulate) : stack;
         }
         @Override public ItemStack extractItem(int slot, int amount, boolean simulate) {
-            if (isRemoved()) return ItemStack.EMPTY;
+            if (isRemoved() || slot < 0 || amount <= 0) return ItemStack.EMPTY;
             if (slot < STORAGE) return slots.extractItem(slot, amount, simulate);
             if (!virtual || slot != STORAGE) return ItemStack.EMPTY;
             ItemStack item = automationTarget();
@@ -391,7 +405,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
             if (exchange == null || (!simulate && !pay(exchange.unitCost() * exchange.count()))) return ItemStack.EMPTY;
             return item.copyWithCount(exchange.count());
         }
-        @Override public int getSlotLimit(int slot) { return 64; }
-        @Override public boolean isItemValid(int slot, ItemStack stack) { return slot < STORAGE; }
+        @Override public int getSlotLimit(int slot) { return slot >= 0 && slot < getSlots() ? 64 : 0; }
+        @Override public boolean isItemValid(int slot, ItemStack stack) { return !isRemoved() && slot >= 0 && slot < STORAGE; }
     }
 }

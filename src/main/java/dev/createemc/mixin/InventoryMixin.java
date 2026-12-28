@@ -24,7 +24,7 @@ public abstract class InventoryMixin {
         return all;
     }
 
-    @Redirect(method = "writeIntoOutputSlot", at = @At(value = "INVOKE", target = "Lmoze_intel/projecte/api/proxy/IEMCProxy;getValue(Lnet/minecraft/world/item/ItemStack;)J"))
+    @Redirect(method = {"writeIntoOutputSlot", "itemLearned", "getMaxDisplayedEmc"}, at = @At(value = "INVOKE", target = "Lmoze_intel/projecte/api/proxy/IEMCProxy;getValue(Lnet/minecraft/world/item/ItemStack;)J"))
     private long quote(IEMCProxy proxy, ItemStack stack) { return Prices.of(player).stack(stack); }
 
     @Redirect(method = "lambda$updateClientTargets$4", at = @At(value = "INVOKE", target = "Lmoze_intel/projecte/api/proxy/IEMCProxy;getValue(Lmoze_intel/projecte/api/ItemInfo;)J"))

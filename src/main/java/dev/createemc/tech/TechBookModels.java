@@ -52,7 +52,8 @@ public final class TechBookModels {
             var book = models.get(key);
             var machine = models.get(ModelResourceLocation.inventory(ResourceLocation.parse(emblem(tech))));
             if (book == null || machine == null) continue;
-            var builder = new SimpleBakedModel.Builder(false, false, false, book.getTransforms(), book.getOverrides())
+            var builder = new SimpleBakedModel.Builder(book.useAmbientOcclusion(), book.usesBlockLight(),
+                    book.isGui3d(), book.getTransforms(), book.getOverrides())
                     .particle(book.getParticleIcon());
             quads(book).forEach(builder::addUnculledFace);
             emboss(builder, machine);
@@ -69,7 +70,7 @@ public final class TechBookModels {
         return result;
     }
 
-    // Fit the actual inventory silhouette between the jewel, clasp and gilt border.
+    // Fit the inventory silhouette inside the leather panel of item/tech_book (front Z = 10.25).
     // Flatten along Z only after applying Create's GUI rotation to preserve its outline.
     private static void emboss(SimpleBakedModel.Builder builder, BakedModel source) {
         var pose = new PoseStack();
@@ -90,11 +91,11 @@ public final class TechBookModels {
                 max.max(point);
             }
         }
-        float scale = Math.min(35f / (max.x - min.x), 32f / (max.y - min.y)) / 64;
+        float scale = 7.75f / 16 / Math.max(max.x - min.x, max.y - min.y);
         if (!Float.isFinite(scale)) return;
         var center = new Vector3f(min).add(max).mul(.5f);
-        var fit = new Matrix4f().translation(34f / 64, 37f / 64, .557f)
-                .scale(scale, scale, .022f / Math.max(.1f, max.z - min.z)).translate(center.negate());
+        var fit = new Matrix4f().translation(8.5f / 16, 8.5f / 16, 10.95f / 16)
+                .scale(scale, scale, .03f / Math.max(.1f, max.z - min.z)).translate(center.negate());
         var relief = QuadTransformers.applying(new Transformation(fit));
         var shade = QuadTransformers.applying(new Transformation(
                 new Matrix4f().translation(.012f, -.021f, -.021f).mul(fit)))

@@ -181,6 +181,8 @@ public final class CraftingPlanner {
     }
 
     public State acquire(State initial, ItemStack target, long count, boolean forecast) {
+        if (count < 0 || target.isEmpty()) return null;
+        if (count == 0) return new State(initial);
         work = MAX_WORK;
         workFloor = 0;
         return acquireInBatches(new State(initial), ItemInfo.fromStack(target), count, forecast, Set.of());
@@ -195,6 +197,7 @@ public final class CraftingPlanner {
     }
 
     private State craftOnce(State initial, ItemStack target, boolean forecast) {
+        if (target.isEmpty()) return null;
         work = MAX_WORK;
         workFloor = 0;
         ItemInfo item = ItemInfo.fromStack(target);

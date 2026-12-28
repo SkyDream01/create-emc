@@ -1,6 +1,7 @@
 package dev.createemc.tech;
 
 import com.mojang.logging.LogUtils;
+import dev.createemc.crate.CrateMenu;
 import dev.createemc.emc.Knowledge;
 import java.math.BigInteger;
 import java.util.*;
@@ -22,12 +23,15 @@ import net.minecraft.world.item.crafting.RecipeManager;
 import net.minecraft.world.level.Level;
 import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.neoforge.event.OnDatapackSyncEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerContainerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.server.ServerLifecycleHooks;
 
 public final class Prices {
+    private static boolean refreshPending;
     private static RecipeManager manager;
     private static RecipeIndex index;
     private static final Map<Integer, Prices> cache = new LinkedHashMap<>(32, .75f, true);
@@ -150,7 +154,9 @@ public final class Prices {
 
     public Tech missing(ItemInfo item) {
         int best = -1;
+        int enabled = Tech.enabled();
         for (Route route : index.outputs.getOrDefault(item, List.of())) {
+            if ((route.required() & ~enabled) != 0) continue;
             int required = route.required() & ~mask;
             if (required != 0 && Integer.bitCount(required) < Integer.bitCount(best)) best = required;
         }
@@ -196,9 +202,31 @@ public final class Prices {
         return Math.max(original, index.minimums.getOrDefault(item.itemOnly(), 0L));
     }
 
-    public static void sync(ServerPlayer player) {
-        var p = of(player);
-        PacketDistributor.sendToPlayer(player, new Sync(p.mask, p.changes));
+    public Sync snapshot() { return new Sync(mask, changes); }
+
+    private static void sync(ServerPlayer player) {
+        PacketDistributor.sendToPlayer(player, of(player).snapshot());
+        if (player.containerMenu instanceof CrateMenu menu) menu.refreshPreview(player);
+    }
+
+    static void learned(ServerPlayer player) {
+        var level = player.serverLevel();
+        var data = TechnologyData.get(level);
+        int mask = data.mask(player.getUUID());
+        // A different player may already have populated this combination.
+        var previous = cache.remove(mask);
+        var current = of(player);
+        sync(player);
+        if (previous != null && !previous.changes.equals(current.changes)) {
+            for (var other : level.getServer().getPlayerList().getPlayers())
+                if (other != player && data.mask(other.getUUID()) == mask) sync(other);
+        }
+    }
+
+    public static void opened(PlayerContainerEvent.Open event) {
+        if (event.getEntity() instanceof ServerPlayer sp &&
+                (event.getContainer() instanceof TransmutationContainer || event.getContainer() instanceof CrateMenu))
+            sync(sp);
     }
 
     public static void login(PlayerEvent.PlayerLoggedInEvent event) {
@@ -211,7 +239,7 @@ public final class Prices {
         cache.clear();
     }
 
-    public static void stopped(ServerStoppedEvent event) { reset(); }
+    public static void stopped(ServerStoppedEvent event) { refreshPending = false; reset(); }
 
     public static void reload(OnDatapackSyncEvent event) {
         if (event.getPlayer() == null) {
@@ -228,10 +256,15 @@ public final class Prices {
 
     private static void refresh() {
         MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
-        if (server != null) server.execute(() -> {
-            reset();
-            server.getPlayerList().getPlayers().forEach(Prices::sync);
-        });
+        // A remap notification can run inline while the base values are being replaced.
+        if (server != null) server.execute(() -> refreshPending = true);
+    }
+
+    public static void finishRefresh(ServerTickEvent.Post event) {
+        if (!refreshPending) return;
+        refreshPending = false;
+        reset();
+        event.getServer().getPlayerList().getPlayers().forEach(Prices::sync);
     }
 
     public record Sync(int mask, Map<ItemInfo, Long> prices) implements CustomPacketPayload {

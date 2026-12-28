@@ -12,6 +12,10 @@ sourceSets {
         compileClasspath += main.output + main.compileClasspath
         runtimeClasspath += main.output + main.runtimeClasspath
     }
+    clientTest {
+        compileClasspath += main.output + main.compileClasspath
+        runtimeClasspath += main.output + main.runtimeClasspath
+    }
 }
 
 repositories {
@@ -31,22 +35,39 @@ dependencies {
 
 neoForge {
     version = '21.1.268'
+    // Test recipes override real recipes and must only be loaded in the test world.
+    mods {
+        create_emc { sourceSet sourceSets.main }
+        create_emc_gametest {
+            sourceSet sourceSets.main
+            sourceSet sourceSets.gameTest
+        }
+        create_emc_clienttest {
+            sourceSet sourceSets.main
+            sourceSet sourceSets.clientTest
+        }
+    }
     runs {
-        client { client() }
+        client {
+            client()
+            loadedMods = [neoForge.mods.create_emc]
+        }
         server {
             server()
+            loadedMods = [neoForge.mods.create_emc]
             programArgument '--nogui'
         }
         gameTestServer {
             type = 'gameTestServer'
+            loadedMods = [neoForge.mods.create_emc_gametest]
             gameDirectory = file(project.providers.gradleProperty('gameTestDir').getOrElse('run/gametest'))
             systemProperty 'neoforge.enabledGameTestNamespaces', 'create_emc'
         }
-    }
-    mods {
-        create_emc {
-            sourceSet sourceSets.main
-            sourceSet sourceSets.gameTest
+        clientTest {
+            client()
+            loadedMods = [neoForge.mods.create_emc_clienttest]
+            gameDirectory = file('build/client-test')
+            programArguments.addAll('--width', '640', '--height', '360')
         }
     }
 }
@@ -64,3 +85,5 @@ tasks.named('processResources', ProcessResources) {
 tasks.named('jar', Jar) {
     from('LICENSE') { into 'META-INF' }
 }
+
+apply from: 'gradle/verification.gradle'

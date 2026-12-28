@@ -32,10 +32,18 @@ public final class DeviceBlock extends DirectionalKineticBlock implements Entity
     private static final VoxelShaper ROTARY = VoxelShaper.forDirectional(Shapes.or(
             box(0, 0, 4, 16, 16, 16), box(2, 2, 3, 14, 14, 4),
             box(4, 4, 2, 12, 12, 3), box(6, 6, 0, 10, 10, 2)), Direction.NORTH);
+    // Only the two end plates span the casing. Keep neighbouring faces visible behind
+    // the inset gauges, cooling fins and rotating half shaft.
+    private static final VoxelShaper ROTARY_OCCLUSION = VoxelShaper.forDirectional(Shapes.or(
+            box(0, 0, 4, 16, 16, 6), box(1, 1, 6, 15, 15, 14), box(0, 0, 14, 16, 16, 16)), Direction.NORTH);
     private final boolean tank;
 
     @Override protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
         return tank ? Shapes.block() : ROTARY.get(state.getValue(FACING));
+    }
+
+    @Override protected VoxelShape getOcclusionShape(BlockState state, BlockGetter level, BlockPos pos) {
+        return tank ? Shapes.block() : ROTARY_OCCLUSION.get(state.getValue(FACING));
     }
 
     public DeviceBlock(Properties properties, boolean tank) {
@@ -90,8 +98,8 @@ public final class DeviceBlock extends DirectionalKineticBlock implements Entity
         var entity = loot.getOptionalParameter(LootContextParams.BLOCK_ENTITY);
         if (entity instanceof Device device) {
             CompoundTag data = new CompoundTag();
-            device.saveDevice(data, entity.getLevel().registryAccess());
-            data.remove("Items");
+            device.saveDrop(data, loot.getLevel().registryAccess());
+            if (data.isEmpty()) return drops;
             for (var drop : drops)
                 if (drop.is(asItem())) BlockItem.setBlockEntityData(drop, entity.getType(), data);
         }

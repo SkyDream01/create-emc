@@ -1,1 +1,6 @@
-{"parent":"minecraft:item/generated","textures":{"layer0":"create_emc:item/grimoire_medium"}}
+{
+  "parent": "create_emc:item/tech_book",
+  "textures": {
+    "leather": "create_emc:item/grimoire_medium"
+  }
+}

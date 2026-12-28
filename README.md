@@ -41,7 +41,7 @@ Create: EMC 将机械动力（Create）与等价交换（ProjectE）连接起来
 | 中排 | 安山机壳 | 见上表 | 安山机壳 |
 | 下排 | 黄铜板 | 精密构件 | 黄铜板 |
 
-合成能量板条箱时会返还贤者之石。
+合成这五种方块都会返还贤者之石。
 
 ### 自动制造组件
 
@@ -81,6 +81,8 @@ Create: EMC 将机械动力（Create）与等价交换（ProjectE）连接起来
 ### 设置能量板条箱
 
 板条箱有 54 格实体库存，以及卡莱恩能量之星和自动制造组件的专用槽。只有箱主可以打开界面，漏斗等自动化设备可存取实体库存。无 EMC 值的材料可直接放入箱内，用于制造或供料。
+
+拆下板条箱时，缓冲 EMC 和未用完的燃料、流体份额随方块掉落物保留。实体库存、能量之星和制造组件单独掉落。重新放置后由放置者认领，需要重新设置目标和输出标记。
 
 1. 把已充能的**卡莱恩能量之星**放进「能量之星」槽，或让板条箱与**能量收集器**、**反物质继电器**或**能量凝聚器**共用一个方块面。收集器和继电器给箱内缓冲供能。板条箱优先消耗缓冲中的 EMC，然后使用能量之星，最后按需消耗相邻凝聚器中的 EMC。
 2. 点击「独立制造」，按名称或物品 ID 搜索并选定目标。也可以拿着样品左击「目标」槽设定，右击清空。
@@ -192,12 +194,14 @@ Create: EMC 将机械动力（Create）与等价交换（ProjectE）连接起来
 
 使用 JDK 21，在仓库根目录执行对应平台的命令。
 
-| 平台 | 构建 | 运行 GameTest |
-| --- | --- | --- |
-| Windows | `./gradlew.bat build` | `./gradlew.bat runGameTestServer` |
-| Linux / macOS | `./gradlew build` | `./gradlew runGameTestServer` |
+| 平台 | 构建和发布包检查 | 服务端 GameTest | 完整测试 |
+| --- | --- | --- | --- |
+| Windows | `./gradlew.bat build` | `./gradlew.bat runGameTestServer` | `./gradlew.bat fullTest` |
+| Linux / macOS | `./gradlew build` | `./gradlew runGameTestServer` | `./gradlew fullTest` |
 
-需要独立测试世界时，可在 GameTest 命令后添加 `-PgameTestDir=build/technology-gametest`。
+`fullTest` 会执行构建、发布包检查、服务端 GameTest 和客户端渲染检查。客户端检查需要图形环境，使用独立的 `build/client-test` 目录，完成后自动退出。可单独运行 `runClientTest`。无图形环境下使用 `build runGameTestServer`。
+
+GameTest 默认使用 `run/gametest`。可在命令后添加 `-PgameTestDir=build/technology-gametest` 指定专用目录，避免指向游玩存档。测试配方仅加载到 GameTest 服务器。普通 `test` 任务不会执行 GameTest。
 
 构建产物为 `build/libs/create-emc-1.1.5.jar`。GameTest 覆盖技术学习与存档、个人定价、批量配方收支、自动回收、基础材料保护、权重和期望成本、整桶结算、按量扣费、递归制造与学习、粉碎轮缺货与补货、火药兑换、EMC 供能、工作盆按需加热、锅炉热量分配，以及蓝图大炮的清单和实际发射。
 

@@ -17,11 +17,13 @@ import moze_intel.projecte.gameObjs.items.KleinStar;
 import moze_intel.projecte.gameObjs.registries.PEItems;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.material.Fluids;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.fluids.FluidStack;
@@ -35,6 +37,96 @@ import static net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction
 @PrefixGameTestTemplate(false)
 public final class EnergyGameTests {
     private static final BlockPos POS = new BlockPos(2, 1, 2);
+
+    @GameTest(template = "crate_test")
+    public static void defaultDeviceDropsStackWithNewDevices(GameTestHelper test) {
+        for (var device : java.util.List.of(CreateEmc.TANK, CreateEmc.MOTOR, CreateEmc.COLLECTOR, CreateEmc.HEATER)) {
+            test.setBlock(POS, device.get());
+            var entity = test.getLevel().getBlockEntity(test.absolutePos(POS));
+            var drops = Block.getDrops(entity.getBlockState(), test.getLevel(), entity.getBlockPos(), entity);
+            test.assertTrue(drops.size() == 1 && ItemStack.matches(drops.getFirst(), new ItemStack(device.get())),
+                    "A default " + device.getId() + " should stack with the crafted item");
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void deviceDropsRetainOnlyFluidAndSettings(GameTestHelper test) {
+        var level = test.getLevel();
+        var motor = rotary(test, POS, true, -73);
+        var motorDrop = Block.getDrops(motor.getBlockState(), level, motor.getBlockPos(), motor).getFirst();
+        var motorData = motorDrop.get(DataComponents.BLOCK_ENTITY_DATA).copyTag();
+        test.assertTrue(motorData.getInt("ScrollValue") == -73 && !motorData.contains("Items"),
+                "Remember shaft setting without duplicating the star");
+        test.setBlock(POS, CreateEmc.TANK.get());
+        TankEntity tank = test.getBlockEntity(POS);
+        tank.store().slots.setItem(1, new ItemStack(Items.WATER_BUCKET));
+        install(tank.store(), UNIT);
+        tank.tick();
+        tank.drain(1234, EXECUTE);
+        var tankDrop = Block.getDrops(tank.getBlockState(), level, tank.getBlockPos(), tank).getFirst();
+        var tankData = tankDrop.get(DataComponents.BLOCK_ENTITY_DATA).copyTag();
+        test.assertFalse(tankData.contains("Items"), "Sample and star drop separately");
+        var copy = new TankEntity(tank.getBlockPos(), tank.getBlockState());
+        copy.loadWithComponents(tankData, level.registryAccess());
+        test.assertTrue(copy.getFluidInTank(0).is(Fluids.WATER)
+                && copy.getFluidInTank(0).getAmount() == TankEntity.CAPACITY - 1234, "Recover the actual residue");
+        test.assertTrue(tank.toggle(), "Enable recycling");
+        var empty = Block.getDrops(tank.getBlockState(), level, tank.getBlockPos(), tank).getFirst();
+        test.assertTrue(empty.get(DataComponents.BLOCK_ENTITY_DATA).copyTag().getBoolean("Recycle"),
+                "Keep a non-default mode even without a residue");
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void removedTankCannotSupplyASecondCopy(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.TANK.get());
+        TankEntity tank = test.getBlockEntity(POS);
+        var pipe = test.getLevel().getCapability(Capabilities.FluidHandler.BLOCK, tank.getBlockPos(), Direction.DOWN);
+        FluidFixture.run(() -> {
+            tank.store().slots.setItem(1, new ItemStack(Items.LAVA_BUCKET));
+            install(tank.store(), 1000 * UNIT);
+            tank.tick();
+            test.assertValueEqual(pipe.drain(1000, SIMULATE).getAmount(), 1000, "Lava is stored before removal");
+            test.setBlock(POS, net.minecraft.world.level.block.Blocks.AIR);
+            test.assertTrue(tank.isRemoved(), "Tank was removed");
+            test.assertTrue(pipe.drain(1000, EXECUTE).isEmpty() && pipe.getFluidInTank(0).isEmpty(),
+                    "The dropped tank owns the fluid, never the old pipe connection");
+            test.setBlock(POS, CreateEmc.TANK.get());
+            TankEntity replacement = test.getBlockEntity(POS);
+            replacement.toggle();
+            test.setBlock(POS.east(), PEBlocks.RELAY.getBlock());
+            var input = new FluidStack(Fluids.LAVA, 1000);
+            test.assertValueEqual(replacement.fill(input, SIMULATE), 1000, "Active tank has a receiver");
+            test.setBlock(POS, net.minecraft.world.level.block.Blocks.AIR);
+            test.assertTrue(!replacement.isFluidValid(0, input) && replacement.fill(input, EXECUTE) == 0,
+                    "Removed tank cannot credit a relay");
+        });
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void tankRejectsInvalidIndicesAndKeepsSimulationsPure(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.TANK.get());
+        TankEntity tank = test.getBlockEntity(POS);
+        FluidFixture.run(() -> {
+            tank.store().slots.setItem(1, new ItemStack(Items.WATER_BUCKET));
+            tank.tick();
+            test.assertTrue(tank.getFluidInTank(-1).isEmpty() && tank.getTankCapacity(1) == 0, "Only tank zero exists");
+            var water = tank.getFluidInTank(0);
+            water.shrink(1);
+            test.assertValueEqual(tank.drain(Integer.MAX_VALUE, SIMULATE).getAmount(), TankEntity.CAPACITY,
+                    "Returned stacks must not alias storage");
+            test.assertTrue(tank.drain(new FluidStack(Fluids.LAVA, 100), EXECUTE).isEmpty(), "Drain matches fluid");
+            test.assertTrue(tank.toggle(), "Recycle");
+            install(tank.store(), 0);
+            var lava = new FluidStack(Fluids.LAVA, 100);
+            test.assertFalse(tank.isFluidValid(1, lava), "Reject invalid tank index");
+            for (int i = 0; i < 5; i++) test.assertValueEqual(tank.fill(lava, SIMULATE), 100, "Stable simulation");
+            test.assertTrue(tank.store().starBalance() == 0 && tank.displayFluid().isEmpty(), "Simulation has no side effects");
+        });
+        test.succeed();
+    }
 
     @GameTest(template = "crate_test")
     public static void ponderStructures(GameTestHelper test) throws java.io.IOException {

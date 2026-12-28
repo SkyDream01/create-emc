@@ -47,6 +47,8 @@ public abstract class TableMixin {
 
     @Redirect(method = "quickMoveStack", at = @At(value = "INVOKE", target = "Lmoze_intel/projecte/api/proxy/IEMCProxy;getValue(Lnet/minecraft/world/item/ItemStack;)J"))
     private long quote(IEMCProxy proxy, ItemStack stack) {
+        // Shift-buy bypasses SlotOutput.remove and can see a stale displayed stack.
+        if (!transmutationInventory.provider.hasKnowledge(stack)) return 0;
         return Prices.of(transmutationInventory.player).stack(stack);
     }
 }

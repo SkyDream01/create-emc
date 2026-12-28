@@ -37,6 +37,7 @@ public final class CrateMenu extends AbstractContainerMenu {
     private final DataSlot status = DataSlot.standalone();
     private long currentEmc;
     private int previewSelection;
+    private SetTargetPayload previewRequest;
     private CraftingPreviewPayload preview;
 
     public CrateMenu(int id, Inventory inventory) { this(id, inventory, null); }
@@ -44,16 +45,12 @@ public final class CrateMenu extends AbstractContainerMenu {
     public CrateMenu(int id, Inventory inventory, CrateEntity crate) {
         super(CreateEmc.CRATE_MENU.get(), id);
         this.crate = crate;
-        ItemStackHandler slots = crate == null ? new ItemStackHandler(CrateEntity.SLOTS) : crate.slots();
+        ItemStackHandler slots = crate == null ? new CrateEntity.CrateSlots() : crate.slots();
         for (int i = 0; i < CrateEntity.STORAGE; i++) {
             addSlot(new SlotItemHandler(slots, i, GRID_X + i % COLUMNS * SLOT_PITCH, STORAGE_Y + i / COLUMNS * SLOT_PITCH));
         }
-        addSlot(new SlotItemHandler(slots, CrateEntity.STAR, 14, 14) {
-            @Override public int getMaxStackSize() { return 1; }
-        });
-        addSlot(new SlotItemHandler(slots, CrateEntity.MODULE, 174, 14) {
-            @Override public int getMaxStackSize() { return 1; }
-        });
+        addSlot(new SlotItemHandler(slots, CrateEntity.STAR, 14, 14));
+        addSlot(new SlotItemHandler(slots, CrateEntity.MODULE, 174, 14));
         addSlot(new SlotItemHandler(slots, CrateEntity.TARGET, 201, 14) {
             @Override public boolean mayPlace(ItemStack stack) { return false; }
             @Override public boolean mayPickup(Player player) { return false; }
@@ -107,6 +104,15 @@ public final class CrateMenu extends AbstractContainerMenu {
 
     public void selectTarget(ServerPlayer player, SetTargetPayload request) {
         if (crate == null || !stillValid(player)) return;
+        previewRequest = request;
+        sendPreview(player, request, true);
+    }
+
+    public void refreshPreview(ServerPlayer player) {
+        if (previewRequest != null && stillValid(player)) sendPreview(player, previewRequest, false);
+    }
+
+    private void sendPreview(ServerPlayer player, SetTargetPayload request, boolean select) {
         var item = BuiltInRegistries.ITEM.get(request.itemId());
         var materials = List.<CraftingPreviewPayload.Material>of();
         Component summary;
@@ -114,7 +120,7 @@ public final class CrateMenu extends AbstractContainerMenu {
             summary = previewText("unknown_item");
         } else {
             var target = item.getDefaultInstance();
-            crate.setTarget(target);
+            if (select) crate.setTarget(target);
             var plan = crate.previewCraft(target);
             if (plan == null) {
                 var info = ItemInfo.fromStack(target);

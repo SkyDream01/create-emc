@@ -19,6 +19,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import static dev.createemc.energy.EnergyStore.*;
 
 public final class RotaryEntity extends GeneratingKineticBlockEntity implements Device {
+    private static final int DEFAULT_RPM = 64;
     // Keep balances in EnergyStore units. 2,048 SU for one tick converts to 3 EMC.
     static final long UNITS_PER_SU = 3 * UNIT / 2048;
     static int suPerRpm(boolean motor) { return motor ? 256 : 128; }
@@ -51,7 +52,7 @@ public final class RotaryEntity extends GeneratingKineticBlockEntity implements 
             }
         };
         speedSetting.between(-256, 256);
-        speedSetting.value = 64;
+        speedSetting.value = DEFAULT_RPM;
         behaviours.add(speedSetting);
     }
 
@@ -95,6 +96,10 @@ public final class RotaryEntity extends GeneratingKineticBlockEntity implements 
         }
     }
 
+    @Override public void saveDrop(CompoundTag tag, HolderLookup.Provider registries) {
+        if (motor && rpm() != DEFAULT_RPM) tag.putInt("ScrollValue", rpm());
+    }
+
     @Override public void saveDevice(CompoundTag tag, HolderLookup.Provider registries) {
         energy.save(tag, registries);
         if (motor) tag.putInt("ScrollValue", rpm());
@@ -114,7 +119,7 @@ public final class RotaryEntity extends GeneratingKineticBlockEntity implements 
             int setting = speedSetting.value;
             if (!tag.contains("ScrollValue") && tag.contains("RPM"))
                 setting = (int) convertToDirection(tag.getInt("RPM"), getBlockState().getValue(DeviceBlock.FACING));
-            speedSetting.value = setting == 0 ? 64 : Math.clamp(setting, -256, 256);
+            speedSetting.value = setting == 0 ? DEFAULT_RPM : Math.clamp(setting, -256, 256);
             generated = Math.clamp(tag.getInt("Generated"), -256, 256);
         }
     }

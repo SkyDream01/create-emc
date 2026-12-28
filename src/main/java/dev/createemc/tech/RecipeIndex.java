@@ -81,6 +81,7 @@ final class RecipeIndex {
             }
         }
         protectConversions();
+        protectReversibleBatches();
         if (Rules.debug.get()) LogUtils.getLogger().info("Indexed {} EMC routes", pricingRoutes.size());
     }
 
@@ -125,6 +126,30 @@ final class RecipeIndex {
                                     && reverse.inputs().getFirst().choices().contains(parent));
                     if (reversible) minimums.merge(part, Math.ceilDiv(value, size), Math::max);
                 }
+            }
+        }
+    }
+
+    // Rounding 6 dirt -> 4 stairs down to 1 EMC per stair makes the reverse
+    // 2 stairs -> 3 dirt worth less than 1 EMC per dirt. Protect both ends.
+    private void protectReversibleBatches() {
+        for (Route unpack : pricingRoutes) {
+            int parts = unpack.inputs().size();
+            int blocks = unpack.count();
+            if (unpack.grid() == null || parts < 2 || blocks <= parts || blocks % parts == 0) continue;
+            var base = unpack.output();
+            if (Knowledge.value(base) != 1) continue;
+            var choices = unpack.inputs().getFirst().choices();
+            if (choices.size() != 1 || unpack.inputs().stream().anyMatch(i -> !i.choices().equals(choices))) continue;
+            var part = choices.getFirst();
+            // Only raise the buy price when ProjectE already caps resale at the rounded-down value.
+            if (Knowledge.value(part) != blocks / parts) continue;
+            boolean reversible = outputs.getOrDefault(part, List.of()).stream().anyMatch(pack ->
+                    pack.grid() != null && (long) pack.inputs().size() * parts == (long) pack.count() * blocks
+                            && pack.inputs().stream().allMatch(i -> i.choices().contains(base)));
+            if (reversible) {
+                minimums.putIfAbsent(base, 1L);
+                minimums.merge(part, Math.ceilDiv((long) blocks, parts), Math::max);
             }
         }
     }

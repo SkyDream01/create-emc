@@ -93,6 +93,8 @@ public final class CreateEmc {
         NeoForge.EVENT_BUS.addListener(Prices::reload);
         NeoForge.EVENT_BUS.addListener(Prices::stopped);
         NeoForge.EVENT_BUS.addListener(Prices::login);
+        NeoForge.EVENT_BUS.addListener(Prices::opened);
+        NeoForge.EVENT_BUS.addListener(Prices::finishRefresh);
         NeoForge.EVENT_BUS.addListener(Prices::remap);
         BLOCKS.register(bus);
         ITEMS.register(bus);

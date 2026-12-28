@@ -154,14 +154,16 @@ public final class TankEntity extends BlockEntity implements Device, IFluidHandl
     }
 
     @Override public int getTanks() { return 1; }
-    @Override public FluidStack getFluidInTank(int tank) { return buffer.copy(); }
-    @Override public int getTankCapacity(int tank) { return CAPACITY; }
+    @Override public FluidStack getFluidInTank(int tank) {
+        return tank == 0 && !isRemoved() ? buffer.copy() : FluidStack.EMPTY;
+    }
+    @Override public int getTankCapacity(int tank) { return tank == 0 && !isRemoved() ? CAPACITY : 0; }
     @Override public boolean isFluidValid(int tank, FluidStack stack) {
-        return recycling && perMb(stack, true) > 0;
+        return tank == 0 && !isRemoved() && recycling && perMb(stack, true) > 0;
     }
 
     @Override public int fill(FluidStack resource, FluidAction action) {
-        if (!recycling || resource.isEmpty()) return 0;
+        if (isRemoved() || !recycling || resource.isEmpty()) return 0;
         long price = perMb(resource, true);
         if (price <= 0) return 0;
         int amount = (int) Math.min(resource.getAmount(), energy.available(true) / price);
@@ -180,7 +182,7 @@ public final class TankEntity extends BlockEntity implements Device, IFluidHandl
     }
 
     @Override public FluidStack drain(int limit, FluidAction action) {
-        if (recycling || limit <= 0 || buffer.isEmpty()) return FluidStack.EMPTY;
+        if (isRemoved() || recycling || limit <= 0 || buffer.isEmpty()) return FluidStack.EMPTY;
         var result = buffer.copyWithAmount(Math.min(limit, buffer.getAmount()));
         if (action.execute()) {
             buffer.shrink(result.getAmount());
@@ -190,10 +192,14 @@ public final class TankEntity extends BlockEntity implements Device, IFluidHandl
         return result;
     }
 
+    @Override public void saveDrop(CompoundTag tag, HolderLookup.Provider registries) {
+        if (recycling) tag.putBoolean("Recycle", true);
+        if (!buffer.isEmpty()) tag.put("Fluid", buffer.save(registries));
+    }
+
     @Override public void saveDevice(CompoundTag tag, HolderLookup.Provider registries) {
         energy.save(tag, registries);
-        tag.putBoolean("Recycle", recycling);
-        if (!buffer.isEmpty()) tag.put("Fluid", buffer.save(registries));
+        saveDrop(tag, registries);
     }
 
     @Override protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
