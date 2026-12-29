@@ -5,9 +5,14 @@ import com.yaskulsky.equivox.api.ItemInfo;
 import com.yaskulsky.equivox.api.event.EMCRemapEvent;
 import com.yaskulsky.equivox.api.proxy.IEMCProxy;
 import com.yaskulsky.equivox.gameObjs.container.TransmutationContainer;
+import com.yaskulsky.equivox.gameObjs.items.KleinStar;
 import com.yaskulsky.equivox.shaded.org.apache.commons.math3.fraction.BigFraction;
 import com.yaskulsky.equivox.utils.EMCHelper;
+import dev.createemc.CreateEmc;
+import dev.createemc.backpack.BackpackMenu;
+import dev.createemc.crate.CrateMenu;
 import dev.createemc.emc.Knowledge;
+import dev.createemc.energy.EnergyStore;
 import java.math.BigInteger;
 import java.util.*;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -22,12 +27,15 @@ import net.minecraft.world.item.crafting.RecipeManager;
 import net.minecraft.world.level.Level;
 import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.neoforge.event.OnDatapackSyncEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerContainerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.server.ServerLifecycleHooks;
 
 public final class Prices {
+    private static boolean refreshPending;
     private static RecipeManager manager;
     private static RecipeIndex index;
     private static final Map<Integer, Prices> cache = new LinkedHashMap<>(32, .75f, true);
@@ -36,6 +44,7 @@ public final class Prices {
     public Set<ItemInfo> extensions() { return Collections.unmodifiableSet(changes.keySet()); }
     public final int mask;
     private final Map<ItemInfo, Long> changes;
+    private final Map<ItemInfo, List<Route>> enabledRoutes = new HashMap<>();
     private final Set<Route> underpriced = Collections.newSetFromMap(new IdentityHashMap<>());
 
     private Prices(int mask, Map<ItemInfo, Long> changes) {
@@ -53,7 +62,10 @@ public final class Prices {
             index = new RecipeIndex(level);
             manager = level.getServer().getRecipeManager();
         }
-        int mask = TechnologyData.get(level).mask(owner);
+        return forMask(TechnologyData.get(level).mask(owner));
+    }
+
+    private static Prices forMask(int mask) {
         Prices existing = cache.get(mask);
         if (existing != null) return existing;
         Prices result = new Prices(mask, new HashMap<>());
@@ -67,6 +79,8 @@ public final class Prices {
         // Discover priceable items first. Zero means unavailable, so keep sub-unit
         // ingredients available until their downstream costs have been evaluated.
         index.forbidden.forEach(i -> changes.put(i, 0L));
+        var pack = ItemInfo.fromItem(CreateEmc.BACKPACK.get());
+        changes.put(pack, 0L);
         index.minimums.forEach((item, minimum) -> {
             long original = Knowledge.value(item);
             if (original > 0 && original < minimum && !index.forbidden.contains(item)) changes.put(item, minimum);
@@ -89,6 +103,12 @@ public final class Prices {
         }
         if (!queue.isEmpty()) LogUtils.getLogger().warn("EMC evaluation limit reached, {} routes pending", queue.size());
         resolveUnitPrices();
+        // Some physical inputs (sturdy sheets, mechanisms, the crate) have no base EMC.
+        // Quote this one assembled item at the fully resolved material cost. This avoids
+        // cross-player resale arbitrage without unlocking the inputs or their recipes.
+        int enabled = Tech.enabled();
+        if ((mask & Tech.MECHANICAL.bit()) != 0 && (mask & enabled) != enabled)
+            changes.put(pack, forMask(enabled).value(pack));
         // Filter after prices settle so a cheaper intermediate cannot bypass a floor.
         index.minimums.forEach((item, minimum) -> {
             for (Route route : index.outputs.getOrDefault(item, List.of())) {
@@ -134,6 +154,7 @@ public final class Prices {
     }
 
     private boolean lower(ItemInfo item, long price) {
+        if ((mask & Tech.MECHANICAL.bit()) == 0 && item.getItem().value() instanceof dev.createemc.backpack.EnergyBackpack) return false;
         if (price < index.minimums.getOrDefault(item, 1L) || index.forbidden.contains(item) || item.hasModifiedComponents()) return false;
         long old = value(item);
         if (old > 0 && old <= price) return false;
@@ -144,13 +165,19 @@ public final class Prices {
     private boolean allowed(Route route) { return (mask & route.required()) == route.required(); }
 
     public List<Route> routes(ItemInfo item) {
-        return index.outputs.getOrDefault(item, List.of()).stream().filter(this::allowed)
-                .filter(route -> !underpriced.contains(route)).toList();
+        var routes = index.outputs.get(item);
+        if (routes == null) return List.of();
+        return enabledRoutes.computeIfAbsent(item, key -> routes.stream().filter(this::allowed)
+                .filter(route -> !underpriced.contains(route)).toList());
     }
+
+    public Set<ItemInfo> recipeOutputs() { return Collections.unmodifiableSet(index.outputs.keySet()); }
 
     public Tech missing(ItemInfo item) {
         int best = -1;
+        int enabled = Tech.enabled();
         for (Route route : index.outputs.getOrDefault(item, List.of())) {
+            if ((route.required() & ~enabled) != 0) continue;
             int required = route.required() & ~mask;
             if (required != 0 && Integer.bitCount(required) < Integer.bitCount(best)) best = required;
         }
@@ -164,14 +191,32 @@ public final class Prices {
     }
 
     public long exchange(ItemInfo item) { return item.equals(Knowledge.persistent(item)) ? value(item) : 0; }
-    public long stack(ItemStack stack) { return stack.isEmpty() ? 0 : value(ItemInfo.fromStack(stack)); }
+    public long stack(ItemStack stack) {
+        if (stack.isEmpty()) return 0;
+        if (stack.getItem() instanceof KleinStar star) {
+            // Equivox's StoredEMCProcessor already adds charge to a normal stack quote.
+            // Start from the empty star so a personal price can replace the shell alone.
+            long shell = value(ItemInfo.fromItem(star));
+            long stored = star.getStoredEmc(stack);
+            if (shell <= 0 || EnergyStore.invalidStarCharge(stack) || stored > Long.MAX_VALUE - shell) return 0;
+            return shell + stored;
+        }
+        return value(ItemInfo.fromStack(stack));
+    }
     public boolean changed(ItemInfo item) { return changes.containsKey(item); }
+
+    // Star quotes depend on the actual charge even when the shell has its default price.
+    public boolean handlesSale(ItemStack stack) {
+        return stack.getItem() instanceof KleinStar || changed(ItemInfo.fromItem(stack.getItem()));
+    }
 
     public long sell(ItemStack stack) {
         if (stack.isEmpty()) return 0;
+        if (stack.getItem() instanceof KleinStar) return EMCHelper.getEmcSellValue(stack(stack));
         long original = IEMCProxy.INSTANCE.getSellValue(stack);
         // A name or other incidental component must not bypass the base item's discount.
         var base = ItemInfo.fromItem(stack.getItem());
+        if (stack.is(CreateEmc.BACKPACK.get()) && !base.equals(ItemInfo.fromStack(stack))) return 0;
         Long price = changes.get(base);
         if (price == null) return original;
         if (price <= 0) return 0;
@@ -188,6 +233,7 @@ public final class Prices {
     }
 
     public static long machineSale(Level level, ItemStack stack) {
+        if (EnergyStore.invalidStarCharge(stack)) return 0;
         var prices = singleplayer(level);
         return prices == null ? IEMCProxy.INSTANCE.getSellValue(stack) : prices.sell(stack);
     }
@@ -196,9 +242,32 @@ public final class Prices {
         return Math.max(original, index.minimums.getOrDefault(item.itemOnly(), 0L));
     }
 
-    public static void sync(ServerPlayer player) {
-        var p = of(player);
-        PacketDistributor.sendToPlayer(player, new Sync(p.mask, p.changes));
+    public Sync snapshot() { return new Sync(mask, changes); }
+
+    private static void sync(ServerPlayer player) {
+        PacketDistributor.sendToPlayer(player, of(player).snapshot());
+        if (player.containerMenu instanceof CrateMenu menu) menu.refreshPreview(player);
+    }
+
+    static void learned(ServerPlayer player) {
+        var level = player.level();
+        var data = TechnologyData.get(level);
+        int mask = data.mask(player.getUUID());
+        // A different player may already have populated this combination.
+        var previous = cache.remove(mask);
+        var current = of(player);
+        sync(player);
+        if (previous != null && !previous.changes.equals(current.changes)) {
+            for (var other : level.getServer().getPlayerList().getPlayers())
+                if (other != player && data.mask(other.getUUID()) == mask) sync(other);
+        }
+    }
+
+    public static void opened(PlayerContainerEvent.Open event) {
+        if (event.getEntity() instanceof ServerPlayer sp &&
+                (event.getContainer() instanceof TransmutationContainer || event.getContainer() instanceof CrateMenu
+                        || event.getContainer() instanceof BackpackMenu))
+            sync(sp);
     }
 
     public static void login(PlayerEvent.PlayerLoggedInEvent event) {
@@ -211,7 +280,7 @@ public final class Prices {
         cache.clear();
     }
 
-    public static void stopped(ServerStoppedEvent event) { reset(); }
+    public static void stopped(ServerStoppedEvent event) { refreshPending = false; reset(); }
 
     public static void reload(OnDatapackSyncEvent event) {
         if (event.getPlayer() == null) {
@@ -228,10 +297,15 @@ public final class Prices {
 
     private static void refresh() {
         MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
-        if (server != null) server.execute(() -> {
-            reset();
-            server.getPlayerList().getPlayers().forEach(Prices::sync);
-        });
+        // A remap notification can run inline while the base values are being replaced.
+        if (server != null) server.execute(() -> refreshPending = true);
+    }
+
+    public static void finishRefresh(ServerTickEvent.Post event) {
+        if (!refreshPending) return;
+        refreshPending = false;
+        reset();
+        event.getServer().getPlayerList().getPlayers().forEach(Prices::sync);
     }
 
     public record Sync(int mask, Map<ItemInfo, Long> prices) implements CustomPacketPayload {

@@ -1,6 +1,5 @@
 package dev.createemc.mixin;
 
-import com.yaskulsky.equivox.api.ItemInfo;
 import com.yaskulsky.equivox.api.proxy.IEMCProxy;
 import com.yaskulsky.equivox.gameObjs.container.TransmutationContainer;
 import com.yaskulsky.equivox.gameObjs.container.inventory.TransmutationInventory;
@@ -27,7 +26,7 @@ public abstract class TableMixin {
         if (stack.getItem() instanceof TechBook book) {
             if (player instanceof ServerPlayer sp && TechnologyData.learn(sp, book.tech)) source.remove(1);
             cir.setReturnValue(ItemStack.EMPTY);
-        } else if (Prices.of(player).changed(ItemInfo.fromStack(stack))) {
+        } else if (Prices.of(player).handlesSale(stack)) {
             // Equivox multiplies the capped unit payout by the actual stack size.
             if (Prices.of(player).sell(stack) > 0) return;
             if (player instanceof ServerPlayer && Prices.of(player).stack(stack) > 0
@@ -47,6 +46,8 @@ public abstract class TableMixin {
 
     @Redirect(method = "quickMoveStack", at = @At(value = "INVOKE", target = "Lcom/yaskulsky/equivox/api/proxy/IEMCProxy;getValue(Lnet/minecraft/world/item/ItemStack;)J"))
     private long quote(IEMCProxy proxy, ItemStack stack) {
+        // Shift-buy bypasses SlotOutput.remove and can see a stale displayed stack.
+        if (!transmutationInventory.provider.hasKnowledge(stack)) return 0;
         return Prices.of(transmutationInventory.player).stack(stack);
     }
 }

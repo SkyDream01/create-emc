@@ -3,6 +3,7 @@ package dev.createemc;
 import com.simibubi.create.AllCreativeModeTabs;
 import com.yaskulsky.equivox.api.capabilities.PECapabilities;
 import dev.createemc.crate.CraftingPreviewPayload;
+import dev.createemc.backpack.*;
 import dev.createemc.crate.CrateBlock;
 import dev.createemc.crate.CrateEntity;
 import dev.createemc.crate.CrateMenu;
@@ -42,6 +43,11 @@ public final class CreateEmc {
             CrateBlock::new, () -> BlockBehaviour.Properties.ofFullCopy(Blocks.BARREL));
     public static final net.neoforged.neoforge.registries.DeferredItem<?> CRATE_ITEM = ITEMS.registerSimpleBlockItem(CRATE);
     public static final net.neoforged.neoforge.registries.DeferredItem<Item> MODULE = ITEMS.registerSimpleItem("autocrafting_module");
+    public static final net.neoforged.neoforge.registries.DeferredItem<EnergyBackpack> BACKPACK =
+            ITEMS.registerItem("energy_backpack", EnergyBackpack::new);
+    public static final java.util.function.Supplier<MenuType<BackpackMenu>> BACKPACK_MENU = MENUS.register("energy_backpack",
+            () -> IMenuTypeExtension.create((id, inventory, buffer) ->
+                    new BackpackMenu(id, inventory, buffer.readInt(), buffer.readInt())));
     public static final java.util.function.Supplier<BlockEntityType<CrateEntity>> CRATE_ENTITY = ENTITIES.register("energy_crate",
             () -> new BlockEntityType<>(CrateEntity::new, CRATE.get()));
     public static final java.util.function.Supplier<MenuType<CrateMenu>> CRATE_MENU = MENUS.register("energy_crate",
@@ -73,6 +79,7 @@ public final class CreateEmc {
                     .withTabsBefore(AllCreativeModeTabs.BASE_CREATIVE_TAB.unwrapKey().orElseThrow())
                     .displayItems((parameters, output) -> {
                         output.accept(CRATE_ITEM.get());
+                        output.accept(BACKPACK.get());
                         output.accept(MODULE.get());
                         output.accept(TANK.get());
                         output.accept(MOTOR.get());
@@ -91,14 +98,19 @@ public final class CreateEmc {
         container.registerConfig(net.neoforged.fml.config.ModConfig.Type.SYNCED, Rules.SPEC);
         bus.addListener(Prices::configChanged);
         NeoForge.EVENT_BUS.addListener(Prices::reload);
+        NeoForge.EVENT_BUS.addListener(BackpackNetwork::syncDiagram);
         NeoForge.EVENT_BUS.addListener(Prices::stopped);
         NeoForge.EVENT_BUS.addListener(Prices::login);
+        NeoForge.EVENT_BUS.addListener(Prices::opened);
+        NeoForge.EVENT_BUS.addListener(Prices::finishRefresh);
         NeoForge.EVENT_BUS.addListener(Prices::remap);
         BLOCKS.register(bus);
         ITEMS.register(bus);
         ENTITIES.register(bus);
         MENUS.register(bus);
         TABS.register(bus);
+        EnergyBackpack.ATTACHMENTS.register(bus);
+        EmptyPart.TYPES.register(bus);
         bus.addListener(this::capabilities);
         bus.addListener(this::network);
         NeoForge.EVENT_BUS.addListener(Knowledge::onLogin);
@@ -111,7 +123,9 @@ public final class CreateEmc {
     }
 
     private void network(RegisterPayloadHandlersEvent event) {
-        event.registrar("7")
+        var registrar = event.registrar("10");
+        BackpackNetwork.register(registrar);
+        registrar
                 .playToClient(Prices.Sync.TYPE, Prices.Sync.CODEC, (payload, context) -> payload.apply(context.player()))
                 .playToServer(SetTargetPayload.TYPE, SetTargetPayload.CODEC, (payload, context) -> {
                     if (context.player() instanceof ServerPlayer player && player.containerMenu instanceof CrateMenu menu

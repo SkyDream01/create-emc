@@ -12,12 +12,12 @@ import dev.createemc.crafting.CraftingPlanner;
 import dev.createemc.emc.EmcStorageAccess;
 import dev.createemc.emc.Knowledge;
 import dev.createemc.tech.Prices;
+import dev.createemc.energy.EnergyStore;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
@@ -216,7 +216,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
     }
 
     private List<ItemStack> pack(State plan) {
-        if (isRemoved()) return null;
+        if (isRemoved() || (!plan.made().isEmpty() && !hasModule())) return null;
         var inventory = storage();
         if (!plan.matchesInputs(inventory, balances)) return null;
         Map<ItemInfo, Long> left = new HashMap<>(plan.stock());
@@ -297,7 +297,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         long fromBuffer = Math.min(buffer, amount);
         long remaining = amount - fromBuffer;
         ItemStack star = slots.stack(STAR);
-        if (remaining > 0 && !star.isEmpty()) {
+        if (remaining > 0 && !star.isEmpty() && !EnergyStore.invalidStarCharge(star)) {
             var holder = star.getCapability(PECapabilities.EMC_HOLDER_ITEM_CAPABILITY);
             if (holder != null) remaining -= holder.extractEmc(star, remaining, action);
         }
@@ -319,6 +319,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         return amount < 0 ? insertEmc(amount == Long.MIN_VALUE ? Long.MAX_VALUE : -amount, action) : 0;
     }
     @Override public long insertEmc(long amount, EmcAction action) {
+        if (isRemoved()) return 0;
         long accepted = Math.min(Math.max(0, amount), getNeededEmc());
         if (action.execute() && accepted > 0) {
             buffer += accepted;
@@ -363,6 +364,15 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
             if (stack.isEmpty()) continue;
             entries.add(new ItemStackWithSlot(slot, stack));
         }
+        output.storeNullable("Owner", UUIDUtil.CODEC, owner);
+        output.putBoolean("Running", running);
+        saveBalances(output);
+    }
+
+    // Inventory drops separately. Paid but unused process inputs travel with the crate.
+    void saveBalances(ValueOutput output) {
+        if (buffer > 0) output.putLong("Buffer", buffer);
+        if (balances.isEmpty()) return;
         var credits = output.childrenList("ProcessCredits");
         balances.forEach((item, balance) -> {
             var credit = credits.addChild();
@@ -370,9 +380,6 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
             credit.putString("N", balance.getNumerator().toString());
             credit.putString("D", balance.getDenominator().toString());
         });
-        output.storeNullable("Owner", UUIDUtil.CODEC, owner);
-        output.putLong("Buffer", buffer);
-        output.putBoolean("Running", running);
     }
 
     @Override protected void loadAdditional(ValueInput input) {
@@ -399,7 +406,8 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         }
         owner = input.read("Owner", UUIDUtil.CODEC).orElse(null);
         buffer = Math.max(0, input.getLongOr("Buffer", 0));
-        running = input.getBooleanOr("Running", false);
+        running = input.getBooleanOr("Running", false) && hasModule() && !target().isEmpty();
+        status = 0;
     }
 
     private final class AutomationInventory implements ResourceHandler<ItemResource> {
@@ -408,30 +416,32 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         private AutomationInventory(boolean virtual) { this.virtual = virtual; }
 
         @Override public int size() { return virtual ? STORAGE + 1 : STORAGE; }
-        private boolean isStorageSlot(int slot) { return Objects.checkIndex(slot, size()) < STORAGE; }
+        private boolean active(int slot) { return !isRemoved() && slot >= 0 && slot < size(); }
 
         @Override public ItemResource getResource(int slot) {
-            if (isRemoved()) return ItemResource.EMPTY;
-            if (isStorageSlot(slot)) return slots.getResource(slot);
+            if (!active(slot)) return ItemResource.EMPTY;
+            if (slot < STORAGE) return slots.getResource(slot);
             return getAmountAsLong(slot) == 0 ? ItemResource.EMPTY : ItemResource.of(automationTarget());
         }
         @Override public long getAmountAsLong(int slot) {
-            if (isRemoved()) return 0;
-            if (isStorageSlot(slot)) return slots.getAmountAsLong(slot);
+            if (!active(slot)) return 0;
+            if (slot < STORAGE) return slots.getAmountAsLong(slot);
             ItemStack item = automationTarget();
             Exchange exchange = exchange(item, item.getMaxStackSize());
             return exchange == null ? 0 : exchange.count();
         }
         @Override public long getCapacityAsLong(int slot, ItemResource resource) {
-            return isStorageSlot(slot) ? slots.getCapacityAsLong(slot, resource) : 64;
+            if (!active(slot)) return 0;
+            return slot < STORAGE ? slots.getCapacityAsLong(slot, resource) : 64;
         }
-        @Override public boolean isValid(int slot, ItemResource resource) { return isStorageSlot(slot); }
+        @Override public boolean isValid(int slot, ItemResource resource) { return active(slot) && slot < STORAGE; }
         @Override public int insert(int slot, ItemResource resource, int amount, TransactionContext transaction) {
-            return !isRemoved() && isStorageSlot(slot) ? slots.insert(slot, resource, amount, transaction) : 0;
+            if (amount <= 0 || resource.isEmpty() || !isValid(slot, resource)) return 0;
+            return slots.insert(slot, resource, amount, transaction);
         }
         @Override public int extract(int slot, ItemResource resource, int amount, TransactionContext transaction) {
-            if (isRemoved()) return 0;
-            if (isStorageSlot(slot)) return slots.extract(slot, resource, amount, transaction);
+            if (amount <= 0 || resource.isEmpty() || !active(slot)) return 0;
+            if (slot < STORAGE) return slots.extract(slot, resource, amount, transaction);
             ItemStack target = automationTarget();
             if (!resource.matches(target)) return 0;
             Exchange exchange = exchange(target, amount);

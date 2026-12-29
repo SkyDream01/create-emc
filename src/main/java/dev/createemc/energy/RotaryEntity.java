@@ -19,6 +19,7 @@ import net.neoforged.neoforge.common.Tags;
 import static dev.createemc.energy.EnergyStore.*;
 
 public final class RotaryEntity extends GeneratingKineticBlockEntity implements Device {
+    private static final int DEFAULT_RPM = 64;
     // Keep balances in EnergyStore units. 2,048 SU for one tick converts to 3 EMC.
     static final long UNITS_PER_SU = 3 * UNIT / 2048;
     static int suPerRpm(boolean motor) { return motor ? 256 : 128; }
@@ -51,7 +52,7 @@ public final class RotaryEntity extends GeneratingKineticBlockEntity implements 
             }
         };
         speedSetting.between(-256, 256);
-        speedSetting.value = 64;
+        speedSetting.value = DEFAULT_RPM;
         behaviours.add(speedSetting);
     }
 
@@ -101,6 +102,10 @@ public final class RotaryEntity extends GeneratingKineticBlockEntity implements 
         }
     }
 
+    @Override public void saveDrop(net.minecraft.world.level.storage.ValueOutput tag) {
+        if (motor && rpm() != DEFAULT_RPM) tag.putInt("ScrollValue", rpm());
+    }
+
     @Override public void saveDevice(net.minecraft.world.level.storage.ValueOutput tag) {
         energy.save(tag);
         if (motor) tag.putInt("ScrollValue", rpm());
@@ -121,8 +126,8 @@ public final class RotaryEntity extends GeneratingKineticBlockEntity implements 
             // Legacy RPM was world-axis speed. Create expresses speed relative to the shaft face.
             int setting = speedSetting.value;
             if (!tag.contains("ScrollValue") && tag.contains("RPM"))
-                setting = (int) convertToDirection(tag.getIntOr("RPM", 64), getBlockState().getValue(DeviceBlock.FACING));
-            speedSetting.value = setting == 0 ? 64 : Math.clamp(setting, -256, 256);
+                setting = (int) convertToDirection(tag.getIntOr("RPM", DEFAULT_RPM), getBlockState().getValue(DeviceBlock.FACING));
+            speedSetting.value = setting == 0 ? DEFAULT_RPM : Math.clamp(setting, -256, 256);
             generated = Math.clamp(tag.getIntOr("Generated", 0), -256, 256);
         }
     }

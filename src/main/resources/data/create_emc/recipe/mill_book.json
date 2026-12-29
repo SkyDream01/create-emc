@@ -1,11 +1,24 @@
 {
-  "type": "minecraft:crafting_shapeless",
-  "ingredients": [
-    "minecraft:book",
-    "equivox:low_covalence_dust",
-    "create:millstone"
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    " X ",
+    "KBK",
+    " D "
   ],
+  "key": {
+    "B": "minecraft:book",
+    "K": {
+      "items": "equivox:klein_star_ein",
+      "components": {
+        "equivox:stored_emc": 50000
+      },
+      "neoforge:ingredient_type": "neoforge:components"
+    },
+    "D": "equivox:low_covalence_dust",
+    "X": "create:millstone"
+  },
   "result": {
-    "id": "create_emc:mill_book"
+    "id": "create_emc:mill_book",
+    "count": 1
   }
 }

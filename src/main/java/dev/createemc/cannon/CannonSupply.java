@@ -120,6 +120,7 @@ public final class CannonSupply {
         List<Demand> shortages = new ArrayList<>();
         for (Demand demand : demands) {
             long left = demand.count;
+            if (left <= 0) continue;
             for (ExternalSlot slot : external) {
                 left -= slot.reserve(demand, left);
                 if (left == 0) break;

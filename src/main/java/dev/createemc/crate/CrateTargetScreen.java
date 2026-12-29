@@ -97,7 +97,7 @@ final class CrateTargetScreen extends Screen {
             pendingNavigation = null;
             navigation.run();
         }
-        if (!selection.isEmpty() && shownPreview != menu.preview()) showPreview(menu.preview());
+        if (!selection.isEmpty() && shownPreview != menu.preview()) rebuildWidgets();
     }
 
     private void showCatalog(double scroll) {

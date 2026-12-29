@@ -36,6 +36,7 @@ public final class CrateMenu extends AbstractContainerMenu {
     private final DataSlot status = DataSlot.standalone();
     private long currentEmc;
     private int previewSelection;
+    private SetTargetPayload previewRequest;
     private CraftingPreviewPayload preview;
 
     public CrateMenu(int id, Inventory inventory) { this(id, inventory, null); }
@@ -102,6 +103,15 @@ public final class CrateMenu extends AbstractContainerMenu {
 
     public void selectTarget(ServerPlayer player, SetTargetPayload request) {
         if (crate == null || !stillValid(player)) return;
+        previewRequest = request;
+        sendPreview(player, request, true);
+    }
+
+    public void refreshPreview(ServerPlayer player) {
+        if (previewRequest != null && stillValid(player)) sendPreview(player, previewRequest, false);
+    }
+
+    private void sendPreview(ServerPlayer player, SetTargetPayload request, boolean select) {
         var item = BuiltInRegistries.ITEM.getValue(request.itemId());
         var materials = List.<CraftingPreviewPayload.Material>of();
         Component summary;
@@ -109,7 +119,7 @@ public final class CrateMenu extends AbstractContainerMenu {
             summary = previewText("unknown_item");
         } else {
             var target = item.getDefaultInstance();
-            crate.setTarget(target);
+            if (select) crate.setTarget(target);
             var plan = crate.previewCraft(target);
             if (plan == null) {
                 var info = ItemInfo.fromStack(target);

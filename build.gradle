@@ -12,6 +12,10 @@ sourceSets {
         compileClasspath += main.output + main.compileClasspath
         runtimeClasspath += main.output + main.runtimeClasspath
     }
+    clientTest {
+        compileClasspath += main.output + main.compileClasspath
+        runtimeClasspath += main.output + main.runtimeClasspath
+    }
 }
 
 repositories {
@@ -50,26 +54,43 @@ dependencies {
 
 neoForge {
     version = '26.3.0.118'
+    // Test recipes override real recipes and must only be loaded in the test world.
+    mods {
+        create_emc { sourceSet sourceSets.main }
+        create_emc_gametest {
+            sourceSet sourceSets.main
+            sourceSet sourceSets.gameTest
+        }
+        create_emc_clienttest {
+            sourceSet sourceSets.main
+            sourceSet sourceSets.clientTest
+        }
+    }
     runs {
         client {
             client()
+            loadedMods = [neoForge.mods.create_emc]
             gameDirectory = file('run/26.3/client')
         }
         server {
             server()
+            loadedMods = [neoForge.mods.create_emc]
             gameDirectory = file('run/26.3/server')
             programArgument '--nogui'
         }
         gameTestServer {
             type = 'gameTestServer'
+            loadedMods = [neoForge.mods.create_emc_gametest]
             gameDirectory = file(providers.gradleProperty('gameTestDir').getOrElse('run/26.3/gametest'))
             programArguments.addAll('--tests', 'create_emc:*', '--report', 'create-emc-gametest-report.xml')
         }
-    }
-    mods {
-        create_emc {
-            sourceSet sourceSets.main
-            sourceSet sourceSets.gameTest
+        clientTest {
+            client()
+            loadedMods = [neoForge.mods.create_emc_clienttest]
+            gameDirectory = file('build/client-test')
+            systemProperty 'create_emc.backpackTest', project.providers.gradleProperty('backpackClientTest').getOrElse('false')
+            if (project.hasProperty('backpackClientTest')) programArguments.addAll('--width', '960', '--height', '540')
+            else programArguments.addAll('--width', '640', '--height', '360')
         }
     }
 }
@@ -87,3 +108,5 @@ tasks.named('processResources', ProcessResources) {
 tasks.named('jar', Jar) {
     from('LICENSE') { into 'META-INF' }
 }
+
+apply from: 'gradle/verification.gradle'

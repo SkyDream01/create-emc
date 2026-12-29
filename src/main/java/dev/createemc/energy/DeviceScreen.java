@@ -1,5 +1,6 @@
 package dev.createemc.energy;
 
+import static com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT;
 import static dev.createemc.client.GuiStyle.*;
 
 import dev.createemc.CreateEmc;
@@ -87,7 +88,7 @@ public final class DeviceScreen extends AbstractContainerScreen<DeviceMenu> {
     @Override public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean twice) {
         double x = event.x(), y = event.y();
         int button = event.button();
-        if (button == 0 && overSpeed(x, y)) {
+        if (button == MOUSE_BUTTON_LEFT && overSpeed(x, y)) {
             dragging = sliderValue(x, y);
             return true;
         }
@@ -97,7 +98,7 @@ public final class DeviceScreen extends AbstractContainerScreen<DeviceMenu> {
     @Override public boolean mouseDragged(net.minecraft.client.input.MouseButtonEvent event, double dx, double dy) {
         double x = event.x(), y = event.y();
         int button = event.button();
-        if (button == 0 && dragging != 0) {
+        if (button == MOUSE_BUTTON_LEFT && dragging != 0) {
             dragging = sliderValue(x, y);
             return true;
         }
@@ -106,7 +107,7 @@ public final class DeviceScreen extends AbstractContainerScreen<DeviceMenu> {
 
     @Override public boolean mouseReleased(net.minecraft.client.input.MouseButtonEvent event) {
         int button = event.button();
-        if (button == 0 && dragging != 0) {
+        if (button == MOUSE_BUTTON_LEFT && dragging != 0) {
             if (dragging != menu.setting()) setSpeed(dragging);
             dragging = 0;
             return true;

@@ -1,37 +1,152 @@
 package dev.createemc.energy;
 
+import static com.simibubi.create.foundation.fluid.IFluidHandler.FluidAction.*;
+import static dev.createemc.energy.EnergyStore.*;
+
 import com.simibubi.create.AllBlocks;
-import net.minecraft.world.level.storage.TagValueInput;
-import net.minecraft.util.ProblemReporter;
 import com.simibubi.create.content.kinetics.KineticNetwork;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
 import com.simibubi.create.content.processing.recipe.HeatCondition;
+import com.yaskulsky.equivox.api.capabilities.PECapabilities;
+import com.yaskulsky.equivox.api.capabilities.block_entity.IEmcStorage.EmcAction;
+import com.yaskulsky.equivox.gameObjs.container.TransmutationContainer;
+import com.yaskulsky.equivox.gameObjs.items.KleinStar;
+import com.yaskulsky.equivox.gameObjs.registries.PEBlocks;
+import com.yaskulsky.equivox.gameObjs.registries.PEDataComponentTypes;
+import com.yaskulsky.equivox.gameObjs.registries.PEItems;
 import dev.createemc.CreateEmc;
+import dev.createemc.crate.CrateEntity;
 import dev.createemc.tech.FluidFixture;
 import dev.createemc.tech.Prices;
 import dev.createemc.tech.Rules;
 import dev.createemc.tech.Tech;
 import dev.createemc.tech.TechnologyData;
-import com.yaskulsky.equivox.api.capabilities.PECapabilities;
-import com.yaskulsky.equivox.api.capabilities.block_entity.IEmcStorage.EmcAction;
-import com.yaskulsky.equivox.gameObjs.registries.PEBlocks;
-import com.yaskulsky.equivox.gameObjs.items.KleinStar;
-import com.yaskulsky.equivox.gameObjs.registries.PEItems;
+import java.math.BigInteger;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.level.storage.TagValueInput;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.fluids.FluidStack;
-
-import static dev.createemc.energy.EnergyStore.*;
-import static com.simibubi.create.foundation.fluid.IFluidHandler.FluidAction.*;
+import net.neoforged.neoforge.transfer.fluid.FluidResource;
+import net.neoforged.neoforge.transfer.item.ItemResource;
+import net.neoforged.neoforge.transfer.transaction.Transaction;
 
 public final class EnergyGameTests {
     private static final BlockPos POS = new BlockPos(2, 1, 2);
+
+    public static void defaultDeviceDropsStackWithNewDevices(GameTestHelper test) {
+        for (var device : java.util.List.of(CreateEmc.TANK, CreateEmc.MOTOR, CreateEmc.COLLECTOR, CreateEmc.HEATER)) {
+            test.setBlock(POS, device.get());
+            var entity = test.getLevel().getBlockEntity(test.absolutePos(POS));
+            var drops = Block.getDrops(entity.getBlockState(), test.getLevel(), entity.getBlockPos(), entity);
+            test.assertTrue(drops.size() == 1 && ItemStack.matches(drops.getFirst(), new ItemStack(device.get())),
+                    "A default " + device.getId() + " should stack with the crafted item");
+        }
+        test.succeed();
+    }
+
+    public static void deviceDropsRetainOnlyFluidAndSettings(GameTestHelper test) {
+        var level = test.getLevel();
+        var motor = rotary(test, POS, true, -73);
+        var motorDrop = Block.getDrops(motor.getBlockState(), level, motor.getBlockPos(), motor).getFirst();
+        var motorData = motorDrop.get(DataComponents.BLOCK_ENTITY_DATA).copyTagWithoutId();
+        test.assertTrue(motorData.getIntOr("ScrollValue", 0) == -73 && !motorData.contains("Items"),
+                "Remember shaft setting without duplicating the star");
+        test.setBlock(POS, CreateEmc.TANK.get());
+        var tank = test.getBlockEntity(POS, TankEntity.class);
+        tank.store().slots.setItem(1, new ItemStack(Items.WATER_BUCKET));
+        install(tank.store(), UNIT);
+        tank.tick();
+        tank.drain(1234, EXECUTE);
+        var tankDrop = Block.getDrops(tank.getBlockState(), level, tank.getBlockPos(), tank).getFirst();
+        var tankData = tankDrop.get(DataComponents.BLOCK_ENTITY_DATA).copyTagWithoutId();
+        test.assertFalse(tankData.contains("Items"), "Sample and star drop separately");
+        var copy = new TankEntity(tank.getBlockPos(), tank.getBlockState());
+        copy.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), tankData));
+        test.assertTrue(copy.getFluidInTank(0).is(Fluids.WATER)
+                && copy.getFluidInTank(0).getAmount() == TankEntity.CAPACITY - 1234, "Recover the actual residue");
+        test.assertTrue(tank.toggle(), "Enable recycling");
+        var empty = Block.getDrops(tank.getBlockState(), level, tank.getBlockPos(), tank).getFirst();
+        test.assertTrue(empty.get(DataComponents.BLOCK_ENTITY_DATA).copyTagWithoutId().getBooleanOr("Recycle", false),
+                "Keep a non-default mode even without a residue");
+        test.succeed();
+    }
+
+    public static void removedTankCannotSupplyASecondCopy(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.TANK.get());
+        var tank = test.getBlockEntity(POS, TankEntity.class);
+        var pipe = test.getLevel().getCapability(Capabilities.Fluid.BLOCK, tank.getBlockPos(), Direction.DOWN);
+        FluidFixture.run(() -> {
+            tank.store().slots.setItem(1, new ItemStack(Items.LAVA_BUCKET));
+            install(tank.store(), 1000 * UNIT);
+            tank.tick();
+            test.assertValueEqual(tank.drain(1000, SIMULATE).getAmount(), 1000, "Lava is stored before removal");
+            test.setBlock(POS, net.minecraft.world.level.block.Blocks.AIR);
+            test.assertTrue(tank.isRemoved(), "Tank was removed");
+            test.assertTrue(tank.drain(1000, EXECUTE).isEmpty() && tank.getFluidInTank(0).isEmpty(),
+                    "The dropped tank owns the fluid, never the old pipe connection");
+            try (var tx = Transaction.openRoot()) {
+                test.assertTrue(pipe.getResource(0).isEmpty() && pipe.getAmountAsLong(0) == 0
+                        && pipe.extract(0, FluidResource.of(Fluids.LAVA), 1000, tx) == 0, "Stale NeoForge pipe");
+                tx.commit();
+            }
+            test.setBlock(POS, CreateEmc.TANK.get());
+            var replacement = test.getBlockEntity(POS, TankEntity.class);
+            replacement.toggle();
+            test.setBlock(POS.east(), PEBlocks.RELAY.getBlock());
+            var input = new FluidStack(Fluids.LAVA, 1000);
+            test.assertValueEqual(replacement.fill(input, SIMULATE), 1000, "Active tank has a receiver");
+            test.setBlock(POS, net.minecraft.world.level.block.Blocks.AIR);
+            test.assertTrue(!replacement.isFluidValid(0, input) && replacement.fill(input, EXECUTE) == 0,
+                    "Removed tank cannot credit a relay");
+            try (var tx = Transaction.openRoot()) {
+                test.assertValueEqual(replacement.insert(0, FluidResource.of(input), 1000, tx), 0, "Stale NeoForge input");
+                tx.commit();
+            }
+        });
+        test.succeed();
+    }
+
+    public static void tankRejectsInvalidIndicesAndKeepsSimulationsPure(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.TANK.get());
+        var tank = test.getBlockEntity(POS, TankEntity.class);
+        FluidFixture.run(() -> {
+            tank.store().slots.setItem(1, new ItemStack(Items.WATER_BUCKET));
+            tank.tick();
+            test.assertTrue(tank.getFluidInTank(-1).isEmpty() && tank.getTankCapacity(1) == 0, "Only tank zero exists");
+            var fluid = FluidResource.of(Fluids.WATER);
+            try (var tx = Transaction.openRoot()) {
+                test.assertTrue(tank.getResource(-1).isEmpty() && tank.getAmountAsLong(1) == 0
+                        && tank.getCapacityAsLong(1, fluid) == 0 && tank.extract(1, fluid, 1, tx) == 0, "Invalid pipe index");
+                tx.commit();
+            }
+            var water = tank.getFluidInTank(0);
+            water.shrink(1);
+            test.assertValueEqual(tank.drain(Integer.MAX_VALUE, SIMULATE).getAmount(), TankEntity.CAPACITY,
+                    "Returned stacks must not alias storage");
+            test.assertTrue(tank.drain(new FluidStack(Fluids.LAVA, 100), EXECUTE).isEmpty(), "Drain matches fluid");
+            test.assertTrue(tank.toggle(), "Recycle");
+            install(tank.store(), 0);
+            var lava = new FluidStack(Fluids.LAVA, 100);
+            test.assertFalse(tank.isFluidValid(1, lava), "Reject invalid tank index");
+            try (var tx = Transaction.openRoot()) {
+                test.assertValueEqual(tank.insert(1, FluidResource.of(lava), 100, tx), 0, "Invalid recycling index");
+                test.assertValueEqual(tank.insert(0, FluidResource.of(lava), 100, tx), 100, "Simulate recycling");
+            }
+            for (int i = 0; i < 5; i++) test.assertValueEqual(tank.fill(lava, SIMULATE), 100, "Stable simulation");
+            test.assertTrue(tank.store().starBalance() == 0 && tank.displayFluid().isEmpty(), "Simulation has no side effects");
+        });
+        test.succeed();
+    }
 
     public static void deviceDrops(GameTestHelper test) {
         test.setBlock(POS, CreateEmc.TANK.get());
@@ -475,6 +590,70 @@ public final class EnergyGameTests {
                     "Live collector work=" + collector.work + " speed=" + collector.getSpeed());
             test.succeed();
         });
+    }
+
+    public static void invalidStarsDoNotSupplyOrAbsorbEnergy(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.MOTOR.get());
+        test.setBlock(POS.east(), CreateEmc.CRATE.get());
+        RotaryEntity motor = test.getBlockEntity(POS, RotaryEntity.class);
+        CrateEntity crate = test.getBlockEntity(POS.east(), CrateEntity.class);
+        var energy = motor.store();
+        crate.insertEmc(17, EmcAction.EXECUTE);
+        try {
+            for (long stored : new long[]{capacity() / UNIT + 1, -1, Long.MAX_VALUE, Long.MIN_VALUE}) {
+                var star = PEItems.KLEIN_STAR_EIN.asStack();
+                star.set(PEDataComponentTypes.STORED_EMC.get(), stored);
+                energy.slots.setItem(0, star.copy());
+                crate.slots().set(CrateEntity.STAR, ItemResource.of(star), 1);
+                test.assertValueEqual(crate.availableEmc(), 17L, "Only the crate buffer is usable for " + stored);
+                test.assertValueEqual(energy.available(false), 0L, "Invalid star cannot supply energy");
+                test.assertValueEqual(energy.available(true), 0L, "Invalid star cannot receive energy");
+                test.assertValueEqual(wholeChargeRoom(star), 0L, "Reject charging in backpack");
+                energy.change(UNIT);
+                energy.change(-UNIT);
+                test.assertTrue(ItemStack.matches(star, energy.slots.getItem(0)), "Keep invalid star intact");
+            }
+        } finally {
+            // Equivox cannot serialize a negative charge when GameTest saves its world.
+            energy.slots.clearContent();
+            crate.slots().set(CrateEntity.STAR, ItemResource.EMPTY, 0);
+        }
+        test.succeed();
+    }
+
+    public static void starChargerReservesFractionalCapacity(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.MOTOR.get());
+        RotaryEntity motor = test.getBlockEntity(POS, RotaryEntity.class);
+        var energy = motor.store();
+        install(energy, capacity() - 3 * UNIT / 2);
+        var star = energy.slots.getItem(0);
+        test.assertValueEqual(wholeChargeRoom(star), 1L, "Half an EMC already occupies the last unit");
+        PEItems.KLEIN_STAR_EIN.get().insertEmc(star, wholeChargeRoom(star), EmcAction.EXECUTE);
+        test.assertValueEqual(wholeChargeRoom(star), 0L, "No additional whole charge fits");
+        test.assertValueEqual(energy.available(true), UNIT / 2, "Device still sees the fractional room");
+        energy.change(UNIT / 2);
+        test.assertValueEqual(energy.starBalance(), capacity(), "Fill exactly to capacity");
+        test.succeed();
+    }
+
+    public static void tableRespectsDeviceFractionWhenChargingStar(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.MOTOR.get());
+        RotaryEntity motor = test.getBlockEntity(POS, RotaryEntity.class);
+        var energy = motor.store();
+        install(energy, capacity() - 3 * UNIT / 2);
+        var player = net.neoforged.neoforge.common.util.FakePlayerFactory.get(test.getLevel(),
+                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "TableCharge"));
+        var table = new TransmutationContainer(1, player.getInventory());
+        var wallet = table.transmutationInventory.provider;
+        wallet.setEmc(BigInteger.TEN);
+        var input = table.getSlot(0);
+        input.set(energy.slots.removeItemNoUpdate(0));
+        test.assertValueEqual(wallet.getEmc(), BigInteger.valueOf(9), "Only a single whole EMC fits");
+        energy.slots.setItem(0, input.remove(1));
+        test.assertValueEqual(energy.starBalance(), capacity() - UNIT / 2, "Keep the fractional part without overfilling");
+        input.set(energy.slots.removeItemNoUpdate(0));
+        test.assertValueEqual(wallet.getEmc(), BigInteger.valueOf(9), "Reinsertion cannot charge the last fraction");
+        test.succeed();
     }
 
     public static void starAndExternalPower(GameTestHelper test) {

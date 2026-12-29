@@ -1,0 +1,9 @@
+{
+  "sources": [
+    {
+      "type": "minecraft:single",
+      "resource": "create_emc:block/fittings",
+      "sprite": "create_emc:item/fittings"
+    }
+  ]
+}

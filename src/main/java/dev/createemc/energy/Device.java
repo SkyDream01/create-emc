@@ -11,6 +11,9 @@ public interface Device extends MenuProvider {
     boolean exports();
     void saveDevice(net.minecraft.world.level.storage.ValueOutput tag);
 
+    // Only non-default settings and stored fluid belong on the item. Slots drop separately.
+    default void saveDrop(net.minecraft.world.level.storage.ValueOutput tag) {}
+
     @Override default Component getDisplayName() {
         return ((BlockEntity) this).getBlockState().getBlock().getName();
     }

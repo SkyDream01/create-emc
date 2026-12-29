@@ -186,33 +186,35 @@ public final class TankEntity extends BlockEntity implements Device, ResourceHan
         }
     };
 
+    private boolean active(int slot) { return slot == 0 && !isRemoved(); }
+
     @Override public int size() { return 1; }
-    @Override public FluidResource getResource(int slot) { return FluidResource.of(buffer); }
-    @Override public long getAmountAsLong(int slot) { return buffer.getAmount(); }
-    @Override public long getCapacityAsLong(int slot, FluidResource resource) { return CAPACITY; }
+    @Override public FluidResource getResource(int slot) { return active(slot) ? FluidResource.of(buffer) : FluidResource.EMPTY; }
+    @Override public long getAmountAsLong(int slot) { return active(slot) ? buffer.getAmount() : 0; }
+    @Override public long getCapacityAsLong(int slot, FluidResource resource) { return getTankCapacity(slot); }
     @Override public boolean isValid(int slot, FluidResource resource) { return isFluidValid(slot, resource.toStack(1)); }
 
     @Override public int insert(int slot, FluidResource resource, int amount, TransactionContext tx) {
-        if (!recycling || amount <= 0 || resource.isEmpty()) return 0;
+        if (!active(slot) || !recycling || amount <= 0 || resource.isEmpty()) return 0;
         journal.updateSnapshots(tx);
         return fill(resource.toStack(amount), FluidAction.EXECUTE);
     }
 
     @Override public int extract(int slot, FluidResource resource, int amount, TransactionContext tx) {
-        if (recycling || amount <= 0 || !resource.matches(buffer)) return 0;
+        if (!active(slot) || recycling || amount <= 0 || !resource.matches(buffer)) return 0;
         journal.updateSnapshots(tx);
         return drain(amount, FluidAction.EXECUTE).getAmount();
     }
 
     @Override public int getTanks() { return 1; }
-    @Override public FluidStack getFluidInTank(int tank) { return buffer.copy(); }
-    @Override public int getTankCapacity(int tank) { return CAPACITY; }
+    @Override public FluidStack getFluidInTank(int tank) { return active(tank) ? buffer.copy() : FluidStack.EMPTY; }
+    @Override public int getTankCapacity(int tank) { return active(tank) ? CAPACITY : 0; }
     @Override public boolean isFluidValid(int tank, FluidStack stack) {
-        return recycling && perMb(stack, true) > 0;
+        return active(tank) && recycling && perMb(stack, true) > 0;
     }
 
     @Override public int fill(FluidStack resource, FluidAction action) {
-        if (!recycling || resource.isEmpty()) return 0;
+        if (isRemoved() || !recycling || resource.isEmpty()) return 0;
         long price = perMb(resource, true);
         if (price <= 0) return 0;
         int amount = (int) Math.min(resource.getAmount(), energy.available(true) / price);
@@ -231,7 +233,7 @@ public final class TankEntity extends BlockEntity implements Device, ResourceHan
     }
 
     @Override public FluidStack drain(int limit, FluidAction action) {
-        if (recycling || limit <= 0 || buffer.isEmpty()) return FluidStack.EMPTY;
+        if (isRemoved() || recycling || limit <= 0 || buffer.isEmpty()) return FluidStack.EMPTY;
         var result = buffer.copyWithAmount(Math.min(limit, buffer.getAmount()));
         if (action.execute()) {
             buffer.shrink(result.getAmount());
@@ -241,9 +243,13 @@ public final class TankEntity extends BlockEntity implements Device, ResourceHan
         return result;
     }
 
-    @Override public void saveDevice(net.minecraft.world.level.storage.ValueOutput tag) {
+    @Override public void saveDevice(ValueOutput tag) {
         energy.save(tag);
-        tag.putBoolean("Recycle", recycling);
+        saveDrop(tag);
+    }
+
+    @Override public void saveDrop(ValueOutput tag) {
+        if (recycling) tag.putBoolean("Recycle", true);
         if (!buffer.isEmpty()) tag.store("Fluid", FluidStack.CODEC, buffer);
     }
 

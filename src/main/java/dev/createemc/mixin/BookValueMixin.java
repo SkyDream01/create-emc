@@ -10,6 +10,8 @@ import org.spongepowered.asm.mixin.injection.callback.*;
 public abstract class BookValueMixin {
     @Inject(method = "getValue", at = @At("HEAD"), cancellable = true)
     private void noCopy(ItemInfo item, CallbackInfoReturnable<Long> cir) {
-        if (item.getItem().value() instanceof TechBook) cir.setReturnValue(0L);
+        // The backpack has a personal price only. Equivox's global mapper cannot see technology or contents.
+        if (item.getItem().value() instanceof TechBook
+                || item.getItem().value() instanceof dev.createemc.backpack.EnergyBackpack) cir.setReturnValue(0L);
     }
 }

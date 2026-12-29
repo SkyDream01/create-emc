@@ -1,13 +1,26 @@
 {
-  "type": "minecraft:crafting_shapeless",
-  "ingredients": [
-    "minecraft:book",
-    "equivox:low_covalence_dust",
-    "create:mechanical_press",
-    "create:depot",
-    "create:basin"
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    " X ",
+    "KBK",
+    "YDZ"
   ],
+  "key": {
+    "B": "minecraft:book",
+    "K": {
+      "items": "equivox:klein_star_ein",
+      "components": {
+        "equivox:stored_emc": 50000
+      },
+      "neoforge:ingredient_type": "neoforge:components"
+    },
+    "D": "equivox:low_covalence_dust",
+    "X": "create:mechanical_press",
+    "Y": "create:depot",
+    "Z": "create:basin"
+  },
   "result": {
-    "id": "create_emc:press_book"
+    "id": "create_emc:press_book",
+    "count": 1
   }
 }

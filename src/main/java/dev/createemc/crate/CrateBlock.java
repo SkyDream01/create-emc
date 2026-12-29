@@ -101,11 +101,12 @@ public final class CrateBlock extends BaseEntityBlock {
 
     @Override protected List<ItemStack> getDrops(BlockState state, LootParams.Builder loot) {
         List<ItemStack> drops = super.getDrops(state, loot);
-        if (loot.getOptionalParameter(LootContextParams.BLOCK_ENTITY) instanceof CrateEntity crate && crate.getStoredEmc() > 0) {
+        if (loot.getOptionalParameter(LootContextParams.BLOCK_ENTITY) instanceof CrateEntity crate) {
+            var data = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, loot.getLevel().registryAccess());
+            crate.saveBalances(data);
+            if (data.isEmpty()) return drops;
             for (ItemStack stack : drops) {
                 if (!stack.is(CreateEmc.CRATE_ITEM.get())) continue;
-                var data = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, loot.getLevel().registryAccess());
-                data.putLong("Buffer", crate.getStoredEmc());
                 BlockItem.setBlockEntityData(stack, CreateEmc.CRATE_ENTITY.get(), data);
             }
         }

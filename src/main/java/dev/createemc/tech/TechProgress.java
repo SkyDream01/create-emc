@@ -52,21 +52,29 @@ public final class TechProgress {
     }
 
     public static void render(GuiGraphicsExtractor g, int x, int y, int width, int mouseX, int mouseY) {
+        render(g, x, y, width, mouseX, mouseY, BOOKS.length);
+    }
+
+    public static void render(GuiGraphicsExtractor g, int x, int y, int width, int mouseX, int mouseY, int columns) {
         int visible = visibleCount();
         if (visible == 0) return;
-        int pitch = Math.min(20, (width - 6) / visible);
-        int left = x + (width - pitch * visible) / 2;
-        display(g, x, y, width, 20);
+        columns = Math.min(visible, columns);
+        int pitch = Math.min(20, (width - 6) / columns);
+        int start = x + (width - pitch * columns) / 2;
+        display(g, x, y, width, 20 * Math.ceilDiv(visible, columns));
         Tech hovered = null;
+        int i = 0;
         for (Tech tech : BOOKS) {
             if (!enabled(tech)) continue;
+            int left = start + i % columns * pitch;
+            int top = y + i / columns * 20;
+            i++;
             boolean learned = (Prices.client.mask & tech.bit()) != 0;
-            if (mouseX >= left && mouseX < left + pitch && mouseY >= y && mouseY < y + 20) {
+            if (mouseX >= left && mouseX < left + pitch && mouseY >= top && mouseY < top + 20) {
                 hovered = tech;
-                g.fill(left, y + 2, left + pitch, y + 19, HOVER);
+                g.fill(left, top + 2, left + pitch, top + 19, HOVER);
             }
-            TechIcons.draw(g, tech, learned, left + (pitch - 16) / 2, y + 2, 16);
-            left += pitch;
+            TechIcons.draw(g, tech, learned, left + (pitch - 16) / 2, top + 2, 16);
         }
         if (hovered != null) {
             boolean learned = (Prices.client.mask & hovered.bit()) != 0;

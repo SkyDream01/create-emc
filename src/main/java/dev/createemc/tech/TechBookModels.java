@@ -12,6 +12,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ModelEvent;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
 
 @EventBusSubscriber(modid = CreateEmc.ID, value = Dist.CLIENT)
 public final class TechBookModels {
@@ -43,6 +44,7 @@ public final class TechBookModels {
             var machine = models.get(id);
             if (book == null || machine == null) continue;
             var item = BuiltInRegistries.ITEM.getValue(id);
+            var emblem = new Emblem();
             models.put(key, (state, stack, resolver, context, level, owner, seed) -> {
                 var layers = (ItemLayers) state;
                 int start = layers.createEmc$count();
@@ -51,18 +53,51 @@ public final class TechBookModels {
                 if (start == end) return;
                 var cover = ((LayerTransform) layers.createEmc$layers()[start]).createEmc$transform();
                 machine.update(state, item.getDefaultInstance(), resolver, ItemDisplayContext.GUI, level, owner, seed);
-                // Keep the machine's GUI silhouette flat against the book in every display context.
+                var fit = emblem.fit(layers, end);
                 for (int i = end; i < layers.createEmc$count(); i++) {
                     var layer = layers.createEmc$layers()[i];
-                    var transform = (LayerTransform) layer;
-                    var pose = new PoseStack();
-                    transform.createEmc$transform().apply(false, pose.last());
-                    var relief = new Matrix4f().translation(34f / 64, 37f / 64, .557f)
-                            .scale(.52f, .52f, .022f).mul(pose.last().pose()).mul(transform.createEmc$local());
+                    var relief = new Matrix4f(fit).mul(guiTransform((LayerTransform) layer));
                     layer.setItemTransform(cover);
                     layer.setLocalTransform(relief);
                 }
             });
+        }
+    }
+
+    private static Matrix4f guiTransform(LayerTransform layer) {
+        var pose = new PoseStack.Pose();
+        layer.createEmc$transform().apply(false, pose);
+        return pose.pose().mul(layer.createEmc$local());
+    }
+
+    // Measure the static machine's GUI silhouette once per model bake, across all layers.
+    private static final class Emblem {
+        private Matrix4f fit;
+
+        Matrix4f fit(ItemLayers layers, int start) {
+            if (fit != null) return fit;
+            var min = new Vector3f(Float.POSITIVE_INFINITY);
+            var max = new Vector3f(Float.NEGATIVE_INFINITY);
+            var point = new Vector3f();
+            for (int i = start; i < layers.createEmc$count(); i++) {
+                var layer = (LayerTransform) layers.createEmc$layers()[i];
+                var transform = guiTransform(layer);
+                for (var quad : layer.createEmc$quads().all()) {
+                    for (int v = 0; v < 4; v++) {
+                        transform.transformPosition(quad.position(v), point);
+                        min.min(point);
+                        max.max(point);
+                    }
+                }
+            }
+            // The leather panel ends at Z = 10.25. Keep even the back of the relief above it.
+            var placement = new Matrix4f().translation(8.5f / 16, 8.5f / 16, 10.95f / 16);
+            float size = Math.max(max.x - min.x, max.y - min.y);
+            if (size <= 0) return placement.scale(.48f, .48f, .03f);
+            float scale = 7.75f / 16 / size;
+            fit = placement.scale(scale, scale, .03f / Math.max(.1f, max.z - min.z))
+                    .translate(min.add(max).mul(-.5f));
+            return fit;
         }
     }
 }

@@ -40,7 +40,7 @@ public final class TechnologyData extends SavedData {
         var set = players.get(id);
         if (set == null) return 0;
         int enabled = Tech.enabled();
-        if (set.contains(Tech.ALL)) return enabled | Tech.ALL.bit();
+        if (set.contains(Tech.ALL) && Rules.enabled.get(Tech.ALL).get()) return enabled | Tech.ALL.bit();
         int mask = 0;
         for (Tech tech : set) mask |= tech.bit();
         return mask & enabled;
@@ -59,7 +59,7 @@ public final class TechnologyData extends SavedData {
 
     public static boolean learn(ServerPlayer player, Tech tech) {
         if (!get(player.level()).unlock(player.getUUID(), tech)) return false;
-        Prices.sync(player);
+        Prices.learned(player);
         player.sendSystemMessage(tech.title().copy().append(" · ").append(
                 net.minecraft.network.chat.Component.translatable("create_emc.tech.known")), true);
         return true;

@@ -67,7 +67,9 @@ final class RecipeIndex {
             try {
                 Route route = parse(holder.value(), level);
                 if (route == null || route.inputs().size() > 100 || route.inputs().isEmpty() && route.charges().isEmpty()) continue;
-                outputs.computeIfAbsent(route.output(), k -> new ArrayList<>()).add(route);
+                // Physical crafter only. Keep the recipe for personal valuation, never for planning.
+                if (!(route.output().getItem().value() instanceof dev.createemc.backpack.EnergyBackpack))
+                    outputs.computeIfAbsent(route.output(), k -> new ArrayList<>()).add(route);
                 // Keep both crafting directions, but price these metals from ingots outward.
                 if (metals.stream().anyMatch(metal -> metal.excludesFromPricing(route))) continue;
                 pricingRoutes.add(route);
@@ -87,6 +89,7 @@ final class RecipeIndex {
             }
         }
         protectConversions();
+        protectReversibleBatches();
         if (Rules.debug.get()) LogUtils.getLogger().info("Indexed {} EMC routes", pricingRoutes.size());
     }
 
@@ -135,6 +138,30 @@ final class RecipeIndex {
         }
     }
 
+    // Rounding 6 dirt -> 4 stairs down to 1 EMC per stair makes the reverse
+    // 2 stairs -> 3 dirt worth less than 1 EMC per dirt. Protect both ends.
+    private void protectReversibleBatches() {
+        for (Route unpack : pricingRoutes) {
+            int parts = unpack.inputs().size();
+            int blocks = unpack.count();
+            if (unpack.grid() == null || parts < 2 || blocks <= parts || blocks % parts == 0) continue;
+            var base = unpack.output();
+            if (Knowledge.value(base) != 1) continue;
+            var choices = unpack.inputs().getFirst().choices();
+            if (choices.size() != 1 || unpack.inputs().stream().anyMatch(i -> !i.choices().equals(choices))) continue;
+            var part = choices.getFirst();
+            // Only raise the buy price when Equivox already caps resale at the rounded-down value.
+            if (Knowledge.value(part) != blocks / parts) continue;
+            boolean reversible = outputs.getOrDefault(part, List.of()).stream().anyMatch(pack ->
+                    pack.grid() != null && (long) pack.inputs().size() * parts == (long) pack.count() * blocks
+                            && pack.inputs().stream().allMatch(i -> i.choices().contains(base)));
+            if (reversible) {
+                minimums.putIfAbsent(base, 1L);
+                minimums.merge(part, Math.ceilDiv((long) blocks, parts), Math::max);
+            }
+        }
+    }
+
     private void depend(ItemInfo item, Route route) {
         if (item != null) downstream.computeIfAbsent(item, k -> new ArrayList<>()).add(route);
     }
@@ -145,7 +172,12 @@ final class RecipeIndex {
     }
 
     private int permission(Recipe<?> recipe) {
-        Tech tech = types.get(String.valueOf(BuiltInRegistries.RECIPE_TYPE.getKey(recipe.getType())));
+        // Create: Adapted registers mechanical recipes under vanilla crafting.
+        // The serializer still carries the distinct permission key.
+        var id = recipe instanceof MechanicalCraftingRecipe
+                ? BuiltInRegistries.RECIPE_SERIALIZER.getKey(recipe.getSerializer())
+                : BuiltInRegistries.RECIPE_TYPE.getKey(recipe.getType());
+        Tech tech = types.get(String.valueOf(id));
         return tech == null ? -1 : tech.bit();
     }
 

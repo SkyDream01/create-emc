@@ -1,0 +1,90 @@
+import groovy.json.JsonSlurper
+import java.util.zip.ZipFile
+
+def archive = tasks.named('jar').flatMap { it.archiveFile }
+def testFiles = sourceSets.gameTest.allSource + sourceSets.clientTest.allSource
+def modVersion = project.version.toString()
+
+tasks.register('verifyModJar') {
+    group = 'verification'
+    description = 'Check packaged data, translations and isolation of test resources.'
+    inputs.file(archive)
+    inputs.files(testFiles)
+    doLast {
+        new ZipFile(archive.get().asFile).withCloseable { jar ->
+            def paths = jar.entries().collect { it.name }.toSet()
+            testFiles.visit { entry ->
+                if (entry.directory) return
+                def path = entry.relativePath.pathString.replaceFirst(/\.java$/, '.class')
+                def inner = path.endsWith('.class') ? path.dropRight(6) + '$' : null
+                if (paths.contains(path) || (inner && paths.any { it.startsWith(inner) && it.endsWith('.class') }))
+                    throw new GradleException("Test file in release JAR: $path")
+            }
+            def read = { String path ->
+                if (!paths.contains(path)) throw new GradleException("Missing JAR entry: $path")
+                jar.getInputStream(jar.getEntry(path)).withCloseable { it.getText('UTF-8') }
+            }
+            if (!read('META-INF/neoforge.mods.toml').contains('version="' + modVersion + '"'))
+                throw new GradleException('Incorrect release version in neoforge.mods.toml')
+            ['assets/create_emc/ponder/energy_backpack.nbt', 'assets/create_emc/textures/item/backpack.png',
+             'dev/createemc/backpack/BackpackMenu.class', 'dev/createemc/backpack/BackpackScreen.class'].each { path ->
+                if (!paths.contains(path) || jar.getEntry(path).size <= 0)
+                    throw new GradleException("Missing or empty backpack resource: $path")
+            }
+            def json = [:]
+            paths.findAll { it.endsWith('.json') || it.endsWith('.mcmeta') }.each { path ->
+                json[path] = new JsonSlurper().parseText(read(path))
+            }
+            def en = json['assets/create_emc/lang/en_us.json']
+            def zh = json['assets/create_emc/lang/zh_cn.json']
+            if (!en || !zh || en.keySet() != zh.keySet())
+                throw new GradleException('English and Chinese translation keys must match')
+            en.each { key, value ->
+                if (!value.trim() || !zh[key].trim() || value.count('%s') != zh[key].count('%s'))
+                    throw new GradleException("Empty translation or inconsistent placeholders: $key")
+                if (key.startsWith('block.create_emc.') || key.startsWith('item.create_emc.')) {
+                    def name = key.tokenize('.').last()
+                    read("assets/create_emc/items/${name}.json")
+                    read("assets/create_emc/models/item/${name}.json")
+                    def recipe = json["data/create_emc/recipe/${name}.json"]
+                    if (name == 'all_book' ? recipe != null : recipe?.result?.id != "create_emc:${name}")
+                        throw new GradleException("Unexpected survival recipe for $name")
+                    if (key.startsWith('block.')) {
+                        read("assets/create_emc/blockstates/${name}.json")
+                        read("data/create_emc/loot_table/blocks/${name}.json")
+                    }
+                }
+            }
+            logger.lifecycle("Verified ${json.size()} packaged JSON files and ${en.size()} translations per language")
+        }
+    }
+}
+
+tasks.named('check') { dependsOn 'verifyModJar' }
+
+// Closing the window early must not count as a successful render test.
+def smokeResult = layout.buildDirectory.file('client-test/smoke-result.txt')
+tasks.matching { it.name == 'runClientTest' }.configureEach {
+    timeout = java.time.Duration.ofMinutes(5)
+    mustRunAfter 'runGameTestServer'
+    doFirst {
+        def result = smokeResult.get().asFile
+        result.parentFile.mkdirs()
+        result.text = 'pending'
+        // Reuse the official asset JAR from runClient. Keep any custom test configuration.
+        def assets = new File(result.parentFile, 'config/create-adapted-external-assets.toml')
+        if (!assets.exists()) {
+            assets.parentFile.mkdirs()
+            assets.text = 'official_create_path = "../../run/26.3/client/config/create-adapted/external-assets"\n'
+        }
+    }
+    doLast {
+        if (smokeResult.get().asFile.text != 'passed') throw new GradleException('Client checks did not finish')
+    }
+}
+
+tasks.register('fullTest') {
+    group = 'verification'
+    description = 'Build, check the release JAR, run all GameTests and smoke-test the graphics client.'
+    dependsOn 'build', 'runGameTestServer', 'runClientTest'
+}

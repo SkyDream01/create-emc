@@ -1,6 +1,5 @@
 package dev.createemc.mixin;
 
-import com.yaskulsky.equivox.api.ItemInfo;
 import com.yaskulsky.equivox.api.proxy.IEMCProxy;
 import com.yaskulsky.equivox.gameObjs.container.inventory.TransmutationInventory;
 import com.yaskulsky.equivox.gameObjs.container.slots.transmutation.*;
@@ -24,8 +23,10 @@ public abstract class ConsumeMixin {
         if (stack.isEmpty()) return;
         var prices = Prices.of(inv.player);
         if (stack.getItem() instanceof TechBook book) cir.setReturnValue(TechnologyData.canLearn(prices.mask, book.tech));
-        else if (prices.changed(ItemInfo.fromStack(stack))) cir.setReturnValue(prices.stack(stack) > 0
-                && (prices.sell(stack) > 0 || !inv.provider.hasKnowledge(stack)));
+        else if (prices.handlesSale(stack)) {
+            // The sale cap applies to all variants, including renamed stacks.
+            cir.setReturnValue(prices.sell(stack) > 0 || (prices.stack(stack) > 0 && !inv.provider.hasKnowledge(stack)));
+        }
     }
 
     @Inject(method = "set", at = @At("HEAD"), cancellable = true)
@@ -33,7 +34,7 @@ public abstract class ConsumeMixin {
         if (stack.isEmpty()) return;
         if (!(stack.getItem() instanceof TechBook book)) {
             var prices = Prices.of(inv.player);
-            if (prices.changed(ItemInfo.fromStack(stack)) && prices.sell(stack) == 0) {
+            if (prices.handlesSale(stack) && prices.sell(stack) == 0) {
                 ci.cancel();
                 if (inv.player instanceof ServerPlayer player) {
                     boolean known = inv.provider.hasKnowledge(stack);
