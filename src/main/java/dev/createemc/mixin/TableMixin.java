@@ -1,7 +1,6 @@
 package dev.createemc.mixin;
 
 import dev.createemc.tech.*;
-import moze_intel.projecte.api.ItemInfo;
 import moze_intel.projecte.api.proxy.IEMCProxy;
 import moze_intel.projecte.gameObjs.container.TransmutationContainer;
 import moze_intel.projecte.gameObjs.container.inventory.TransmutationInventory;
@@ -27,7 +26,7 @@ public abstract class TableMixin {
         if (stack.getItem() instanceof TechBook book) {
             if (player instanceof ServerPlayer sp && TechnologyData.learn(sp, book.tech)) source.remove(1);
             cir.setReturnValue(ItemStack.EMPTY);
-        } else if (Prices.of(player).changed(ItemInfo.fromStack(stack))) {
+        } else if (Prices.of(player).handlesSale(stack)) {
             // ProjectE multiplies the capped unit payout by the actual stack size.
             if (Prices.of(player).sell(stack) > 0) return;
             if (player instanceof ServerPlayer && Prices.of(player).stack(stack) > 0

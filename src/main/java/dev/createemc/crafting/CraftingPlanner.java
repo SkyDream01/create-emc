@@ -37,6 +37,12 @@ public final class CraftingPlanner {
     private int work;
     private int workFloor;
     private int frames;
+    private Set<ItemInfo> reachable;
+
+    public CraftingPlanner restrictTo(Set<ItemInfo> reachable) {
+        this.reachable = reachable;
+        return this;
+    }
 
     public CraftingPlanner(ServerLevel level, Prices prices, Predicate<ItemInfo> learned, boolean hasModule, BigInteger budget) {
         this.level = level;
@@ -54,6 +60,8 @@ public final class CraftingPlanner {
         private final Map<ItemInfo, Long> missing;
         private final Set<ItemInfo> crafted;
         private BigInteger cost;
+        private int technology;
+        public int technology() { return technology; }
         private BigFraction fees = BigFraction.ZERO;
         private BigFraction fuel = BigFraction.ZERO;
         private final Map<ItemInfo, BigFraction> balances = new HashMap<>();
@@ -100,6 +108,7 @@ public final class CraftingPlanner {
             missing = new LinkedHashMap<>(original.missing);
             crafted = new LinkedHashSet<>(original.crafted);
             cost = original.cost;
+            technology = original.technology;
             fees = original.fees;
             fuel = original.fuel;
             balances.putAll(original.balances);
@@ -119,6 +128,7 @@ public final class CraftingPlanner {
         }
 
         public long useDurability(Predicate<ItemStack> predicate, long uses) {
+            if (uses <= 0) return 0;
             long remaining = uses;
             for (ItemInfo item : List.copyOf(stock.keySet())) {
                 if (remaining == 0) break;
@@ -188,6 +198,18 @@ public final class CraftingPlanner {
         return acquireInBatches(new State(initial), ItemInfo.fromStack(target), count, forecast, Set.of());
     }
 
+    // Request new units. Existing copies may neither satisfy the order nor feed a circular recipe.
+    public State supply(State initial, ItemInfo target, long count, boolean forecast) {
+        if (count <= 0) return null;
+        var trial = new State(initial);
+        long reserved = trial.take(target, Long.MAX_VALUE);
+        work = MAX_WORK;
+        workFloor = 0;
+        State result = acquireInBatches(trial, target, count, forecast, Set.of());
+        if (result != null && reserved > 0) result.add(target, reserved);
+        return result;
+    }
+
     public State craftOnce(State initial, ItemStack target) {
         return craftOnce(initial, target, false);
     }
@@ -239,6 +261,7 @@ public final class CraftingPlanner {
                          Function<State, State> complete) {
         long needed = count - state.take(target, count);
         if (needed == 0) return complete.apply(state);
+        if (!forecast && reachable != null && !reachable.contains(target) && !knows(state, target)) return null;
         State best = null;
         long unit = prices.exchange(target);
         if (unit > 0 && knows(state, target)) {
@@ -312,6 +335,7 @@ public final class CraftingPlanner {
         if (route.grid() != null) return fillGrid(state, route.grid(), target, batches, forecast, path, complete);
         if (batches > Long.MAX_VALUE / route.count()) return null;
         State trial = new State(state);
+        trial.technology |= route.required();
         for (Route.Charge charge : route.charges()) {
             BigFraction amount = charge.amount().multiply(batches).multiply(route.attempts());
             Route.Source source = null;
@@ -476,9 +500,8 @@ public final class CraftingPlanner {
         if (output.isEmpty() || !target.equals(ItemInfo.fromStack(output))) return null;
 
         var remainders = recipe.getRemainingItems(input);
-        if (batches > 1 && remainders.stream().anyMatch(stack -> !stack.isEmpty())) return null;
         for (ItemStack remainder : remainders) {
-            if (!remainder.isEmpty()) state.add(ItemInfo.fromStack(remainder), remainder.getCount());
+            if (!remainder.isEmpty()) state.add(ItemInfo.fromStack(remainder), multiply(batches, remainder.getCount()));
         }
         for (ItemStack used : grid) if (!used.isEmpty()) state.materials.merge(ItemInfo.fromStack(used), batches, CraftingPlanner::sum);
         produce(state, target, multiply(output.getCount(), batches));

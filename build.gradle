@@ -67,7 +67,9 @@ neoForge {
             client()
             loadedMods = [neoForge.mods.create_emc_clienttest]
             gameDirectory = file('build/client-test')
-            programArguments.addAll('--width', '640', '--height', '360')
+            systemProperty 'create_emc.backpackTest', project.providers.gradleProperty('backpackClientTest').getOrElse('false')
+            if (project.hasProperty('backpackClientTest')) programArguments.addAll('--width', '960', '--height', '540')
+            else programArguments.addAll('--width', '640', '--height', '360')
         }
     }
 }

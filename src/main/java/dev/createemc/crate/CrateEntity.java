@@ -7,6 +7,7 @@ import moze_intel.projecte.shaded.org.apache.commons.math3.fraction.BigFraction;
 import dev.createemc.crafting.CraftingPlanner;
 import dev.createemc.crafting.CraftingPlanner.State;
 import dev.createemc.emc.Knowledge;
+import dev.createemc.energy.EnergyStore;
 import dev.createemc.mixin.EmcStorageAccess;
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -264,7 +265,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         long fromBuffer = Math.min(buffer, amount);
         long remaining = amount - fromBuffer;
         ItemStack star = slots.getStackInSlot(STAR);
-        if (remaining > 0 && !star.isEmpty()) {
+        if (remaining > 0 && !star.isEmpty() && !EnergyStore.invalidStarCharge(star)) {
             var holder = star.getCapability(PECapabilities.EMC_HOLDER_ITEM_CAPABILITY);
             if (holder != null) remaining -= holder.extractEmc(star, remaining, action);
         }

@@ -1,0 +1,485 @@
+package dev.createemc.backpack;
+
+import static dev.createemc.backpack.BackpackMenu.*;
+import static dev.createemc.backpack.BackpackNetwork.*;
+import static dev.createemc.backpack.EnergyBackpack.label;
+import static dev.createemc.client.GuiStyle.*;
+
+import dev.createemc.CreateEmc;
+import dev.createemc.energy.EnergyStore;
+import dev.createemc.tech.Prices;
+import dev.createemc.tech.Tech;
+import dev.createemc.tech.TechProgress;
+import java.math.BigInteger;
+import java.util.*;
+import java.util.List;
+import moze_intel.projecte.gameObjs.items.KleinStar;
+import moze_intel.projecte.gameObjs.registries.PEItems;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.*;
+import net.neoforged.neoforge.network.PacketDistributor;
+import org.lwjgl.glfw.GLFW;
+
+public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> {
+    private static final String[] CATEGORIES = {"all", "blocks", "tools", "food", "other", "auto", "favorites"};
+    private static final String[] SORT = {"name", "price", "quantity", "mod"};
+    private record Entry(ItemStack stack, ResourceLocation id, String name, String search, int category) {}
+    private final Map<Integer, Entry> cache = new HashMap<>();
+    private final List<Offer> visible = new ArrayList<>();
+    private List<ResourceLocation> favorites = List.of();
+    private BrassButton exchangeTab, storageTab;
+    private BrassButton categoryButton, sortButton, modeButton, autoButton, favoriteButton, skills;
+    private int category, sort, row, revision = -1, toGrid;
+    private boolean showAll, draggingScroll, showSkills;
+    private int consumed = -1;
+    private EditBox search;
+    private Offer hovered;
+    private String filter = "";
+
+    public BackpackScreen(BackpackMenu menu, Inventory inv, Component title) {
+        super(menu, inv, title);
+        imageWidth = 316;
+        imageHeight = 236;
+    }
+
+    private BrassButton button(int x, int y, int w, Component name, Runnable press) {
+        return addRenderableWidget(new BrassButton(leftPos + x, topPos + y, w, 16, name, b -> press.run()));
+    }
+
+    @Override protected void init() {
+        super.init();
+        exchangeTab = button(7, 6, 86, label("exchange"), () -> showStorage(false));
+        storageTab = button(96, 6, 86, label("storage"), () -> showStorage(true));
+        search = addRenderableWidget(new EditBox(font, leftPos + 10, topPos + 29, 100, 10, label("search")));
+        search.setBordered(false);
+        search.setHint(label("search"));
+        search.setTextColor(TEXT);
+        search.setValue(filter);
+        search.setResponder(value -> { filter = value; refilter(); });
+        categoryButton = button(116, 24, 66, Component.empty(), () -> {
+            category = (category + 1) % CATEGORIES.length;
+            refilter();
+        });
+        button(247, 28, 61, label(menu.source < 0 ? "remove" : "equip"), () -> send(EQUIP, 0, 0));
+        skills = button(190, 28, 55, Component.empty(), () -> showSkills = !showSkills);
+        sortButton = button(189, 145, 58, Component.empty(), () -> { sort = (sort + 1) % SORT.length; refilter(); });
+        modeButton = button(249, 145, 60, Component.empty(), () -> {
+            showAll = !showAll;
+            if (showAll) send(SHOW_ALL, 0, 0);
+            refilter();
+        });
+        favoriteButton = button(189, 163, 58, label("favorites"), () -> { category = category == 6 ? 0 : 6; refilter(); });
+        autoButton = button(249, 163, 60, label("auto"), () -> { category = category == 5 ? 0 : 5; refilter(); });
+        autoButton.setTooltip(Tooltip.create(label("auto_help")));
+        showStorage(menu.storageView);
+    }
+
+    private void send(int action, int index, int dest) {
+        PacketDistributor.sendToServer(new Action(menu.session, ++menu.sequence, action, index, dest));
+    }
+
+    private void showStorage(boolean storage) {
+        if (menu.storageView != storage) {
+            send(VIEW, storage ? 1 : 0, 0);
+            menu.storageView = storage;
+            menu.notice = null;
+            draggingScroll = isQuickCrafting = false;
+            quickCraftSlots.clear();
+            clearDraggingState();
+            hoveredSlot = null;
+            hovered = null;
+            toGrid = 0;
+        }
+        exchangeTab.setSelected(!storage);
+        storageTab.setSelected(storage);
+        search.visible = categoryButton.visible = !storage;
+        sortButton.visible = modeButton.visible = favoriteButton.visible = autoButton.visible = !storage;
+        if (storage) {
+            hovered = null;
+            setFocused(null);
+        }
+        revision = -1;
+    }
+
+    private void refilter() {
+        row = 0;
+        revision = -1;
+    }
+
+    private Entry entry(Offer o) {
+        return cache.computeIfAbsent(o.index(), index -> {
+            var stack = o.item().createStack();
+            var id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+            String name = stack.getHoverName().getString().toLowerCase(Locale.ROOT);
+            int cat = stack.getItem() instanceof BlockItem ? 1 : stack.isDamageableItem() ? 2 :
+                    stack.has(DataComponents.FOOD) ? 3 : 4;
+            String mod = net.neoforged.fml.ModList.get().getModContainerById(id.getNamespace())
+                    .map(m -> m.getModInfo().getDisplayName()).orElse(id.getNamespace());
+            return new Entry(stack, id, name, (name + " " + id + " @" + id.getNamespace() + " @" + mod
+                    + " " + label(CATEGORIES[cat]).getString()).toLowerCase(Locale.ROOT), cat);
+        });
+    }
+
+    private void refresh() {
+        var stars = menu.owner.getData(EnergyBackpack.STARS);
+        if (menu.revision == revision && stars.equals(favorites)) return;
+        revision = menu.revision;
+        favorites = stars;
+        categoryButton.setMessage(label(CATEGORIES[category]));
+        sortButton.setMessage(label(SORT[sort]));
+        modeButton.setMessage(label(showAll ? "show_all" : "available"));
+        favoriteButton.setSelected(category == 6);
+        autoButton.setSelected(category == 5);
+        visible.clear();
+        String needle = filter.strip().toLowerCase(Locale.ROOT);
+        for (var offer : menu.offers.values()) {
+            if (!showAll && offer.count().signum() == 0) continue;
+            var e = entry(offer);
+            if (!e.search.contains(needle) || category > 0 && category < 5 && e.category != category
+                    || category == 5 && !offer.detail().auto() || category == 6 && !stars.contains(e.id)) continue;
+            visible.add(offer);
+        }
+        Comparator<Offer> names = Comparator.comparing(o -> entry(o).name);
+        Comparator<Offer> order = switch (sort) {
+            case 1 -> Comparator.comparing(Offer::cost);
+            case 2 -> Comparator.comparing(Offer::count).reversed();
+            case 3 -> Comparator.comparing(o -> entry(o).id);
+            default -> names;
+        };
+        visible.sort(order.thenComparing(names));
+        row = Math.min(row, maxRow());
+    }
+
+    private int maxRow() { return Math.max(0, (visible.size() + 8) / 9 - 6); }
+
+    public static String compact(BigInteger count) {
+        String n = count.toString();
+        if (n.length() <= 3) return n;
+        int order = (n.length() - 1) / 3;
+        if (order > 6) return n.charAt(0) + "e" + (n.length() - 1);
+        int digits = n.length() - 3 * order;
+        return n.substring(0, digits) + (digits == 1 && n.charAt(1) != '0' ? "." + n.charAt(1) : "")
+                + " KMBTPE".charAt(order);
+    }
+
+    @Override protected void renderLabels(GuiGraphics g, int x, int y) {}
+
+    @Override protected void renderBg(GuiGraphics g, float partial, int mx, int my) {
+        var progress = TechProgress.count();
+        skills.setMessage(Component.literal(progress.learned() + " / " + progress.total()));
+        g.pose().pushPose();
+        g.pose().translate(leftPos, topPos, 0);
+        panel(g, 0, 0, imageWidth, imageHeight);
+        g.vLine(185, 5, 230, SHADOW);
+        g.vLine(186, 5, 230, TEXT);
+        display(g, 189, 6, 98, 20);
+        g.drawString(font, "EMC", 194, 12, GOLD, false);
+        String amount = menu.balance.toString();
+        if (font.width(amount) > 64) amount = compact(menu.balance);
+        g.drawString(font, amount, 282 - font.width(amount), 12, ACCENT, false);
+        display(g, 289, 6, 20, 20);
+        slots(g, menu.slots.stream().filter(s -> s.isActive()).toList());
+        if (!menu.getSlot(CHARGER).hasItem()) ghost(g, PEItems.KLEIN_STAR_EIN.asStack(), 291, 8);
+        if (menu.lockedSlot() >= 0) {
+            var lock = menu.getSlot(menu.lockedSlot());
+            g.fill(lock.x, lock.y, lock.x + 16, lock.y + 16, BRASS);
+        }
+        g.drawString(font, fit(font, label(menu.storageView ? "craft" : toGrid == 0 ? "grid_help" : "grid_target", toGrid), 119), 190, 72, INK, false);
+        g.drawString(font, "→", 249, 105, INK, false);
+        if (!menu.module()) ghost(g, CreateEmc.MODULE.toStack(), 291, 52);
+        if (!menu.storageView) ghost(g, new ItemStack(Items.FIRE_CHARGE), 291, 101);
+        if (toGrid != 0) {
+            var slot = menu.getSlot(toGrid);
+            g.fill(slot.x, slot.y, slot.x + 16, slot.y + 16, ACCENT);
+        }
+        if (menu.notice != null && menu.owner.tickCount < menu.noticeUntil) {
+            g.drawString(font, fit(font, menu.notice, 119), 190, 181, 0xff952027, false);
+        } else if (!menu.storageView) {
+            g.drawString(font, fit(font, label(menu.scanning ? "scanning" : "results", visible.size()), 117), 191, 181, INK, false);
+        }
+        if (!menu.storageView) {
+            display(g, 7, 24, 107, 16);
+            drawOffers(g);
+        } else {
+            g.drawString(font, label("cargo"), 9, 47, INK, false);
+            g.drawString(font, label("cargo_hint"), 9, 131, SHADOW, false);
+            g.drawString(font, label("move"), 191, 149, INK, false);
+            g.drawString(font, label("pickup"), 191, 163, INK, false);
+        }
+        g.pose().popPose();
+    }
+
+    private void ghost(GuiGraphics g, ItemStack stack, int x, int y) {
+        g.renderItem(stack, x, y);
+        g.pose().pushPose();
+        g.pose().translate(0, 0, 170);
+        g.fill(x, y, x + 16, y + 16, 0x998b867e);
+        g.pose().popPose();
+    }
+
+    private void drawOffers(GuiGraphics g) {
+        g.fill(7, 42, 171, 152, INK);
+        g.fill(173, 42, 181, 152, SHADOW);
+        int thumb = 43 + row * 94 / Math.max(1, maxRow());
+        g.fill(174, thumb, 180, thumb + 14, maxRow() == 0 ? SHADE : BRASS);
+        g.hLine(174, 179, thumb + 2, GOLD);
+        for (int i = 0; i < 54; i++) {
+            int x = 9 + i % 9 * 18, y = 44 + i / 9 * 18;
+            int index = row * 9 + i;
+            var offer = index >= visible.size() ? null : visible.get(index);
+            g.fill(x - 1, y - 1, x + 16, y + 16, offer != null && hovered == offer ? HOVER : 0xff514b46);
+            if (offer == null) continue;
+            var e = entry(offer);
+            g.renderItem(e.stack, x, y);
+            g.pose().pushPose();
+            g.pose().translate(0, 0, 190);
+            if (offer.count().signum() == 0) g.fill(x, y, x + 16, y + 16, 0x99000000);
+            boolean auto = offer.detail().auto();
+            g.fill(x, y, x + 4, y + 4, auto ? GOLD : ACCENT);
+            if (auto) g.fill(x + 1, y + 1, x + 3, y + 3, INK);
+            if (favorites.contains(e.id)) g.drawString(font, "★", x + 9, y - 1, GOLD);
+            String quantity = compact(offer.count());
+            float scale = Math.min(.77f, 16f / font.width(quantity));
+            g.pose().translate(x + 16 - font.width(quantity) * scale, y + 16 - 8 * scale, 0);
+            g.pose().scale(scale, scale, 1);
+            g.drawString(font, quantity, 0, 0, TEXT);
+            g.pose().popPose();
+        }
+        if (visible.isEmpty()) g.drawCenteredString(font, label("empty"), 89, 92, TEXT);
+    }
+
+    Offer hit(double mx, double my) {
+        int x = (int)mx - leftPos - 8, y = (int)my - topPos - 43;
+        if (menu.storageView || x < 0 || x >= 162 || y < 0 || y >= 108) return null;
+        int i = row * 9 + y / 18 * 9 + x / 18;
+        return i < visible.size() ? visible.get(i) : null;
+    }
+
+    private boolean overExchange(double x, double y) {
+        return !menu.storageView && x >= leftPos + 8 && x < leftPos + 170 && y >= topPos + 43 && y < topPos + 151;
+    }
+
+    private void chargerTooltip(GuiGraphics g, int mx, int my) {
+        var carried = menu.getCarried();
+        var starStack = carried.isEmpty() ? menu.getSlot(CHARGER).getItem() : carried;
+        var lines = new ArrayList<Component>();
+        lines.add(label("charger").withStyle(ChatFormatting.GOLD));
+        if (starStack.getItem() instanceof KleinStar star) {
+            lines.add(starStack.getHoverName());
+            lines.add(label("charge_level", star.getStoredEmc(starStack), star.getMaximumEmc(starStack))
+                    .withStyle(ChatFormatting.AQUA));
+            if (EnergyStore.wholeChargeRoom(starStack) == 0) lines.add(label("charged").withStyle(ChatFormatting.GREEN));
+            else if (menu.balance.signum() <= 0) lines.add(label("charge_empty").withStyle(ChatFormatting.RED));
+            else lines.add(label(carried.isEmpty() ? "reinsert" : "charge_cost", chargeAmount(starStack, menu.balance)));
+        } else {
+            lines.add(label("charge_help").withStyle(carried.isEmpty() ? ChatFormatting.AQUA : ChatFormatting.RED));
+            lines.add(label("pickup").withStyle(ChatFormatting.GRAY));
+        }
+        lines.add(label("charge_return").withStyle(ChatFormatting.GRAY));
+        g.renderComponentTooltip(font, lines, mx, my);
+    }
+
+    private void starValue(List<Component> lines, ItemStack stack, long price) {
+        if (price > 0 && stack.getItem() instanceof KleinStar star && star.getStoredEmc(stack) > 0)
+            lines.add(label("star_value", Prices.client.stack(star.getDefaultInstance()), star.getStoredEmc(stack))
+                    .withStyle(ChatFormatting.GOLD));
+    }
+
+    @Override protected List<Component> getTooltipFromContainerItem(ItemStack stack) {
+        var lines = new ArrayList<>(super.getTooltipFromContainerItem(stack));
+        if (hoveredSlot != null && directSlot(hoveredSlot.index)) {
+            if (menu.storageView) lines.add(label("move").withStyle(ChatFormatting.AQUA));
+            else {
+                long unit = payout(Prices.client, stack);
+                var total = BigInteger.valueOf(unit).multiply(BigInteger.valueOf(stack.getCount()));
+                starValue(lines, stack, unit);
+                lines.add(unit > 0 ? label("deposit", total.toString(), unit).withStyle(ChatFormatting.AQUA)
+                        : label("no_value").withStyle(ChatFormatting.RED));
+            }
+            lines.add(label("pickup").withStyle(ChatFormatting.GRAY));
+        }
+        return lines;
+    }
+
+    @Override public void render(GuiGraphics g, int mx, int my, float partial) {
+        refresh();
+        hovered = hit(mx, my);
+        super.render(g, mx, my, partial);
+        TechProgress.render(g, leftPos + 189, topPos + 191, 120, showSkills ? -1 : mx, my, 7);
+        int x = mx - leftPos, y = my - topPos;
+        if (showSkills) {
+            TechProgress.details(g, font, topPos + 45);
+        } else if (overExchange(mx, my) && !menu.getCarried().isEmpty() && !hasControlDown()) {
+            var stack = menu.getCarried();
+            long price = payout(Prices.client, stack);
+            var value = BigInteger.valueOf(price).multiply(BigInteger.valueOf(stack.getCount()));
+            var lines = new ArrayList<Component>();
+            lines.add(stack.getHoverName());
+            starValue(lines, stack, price);
+            if (price <= 0) lines.add(label("no_value").withStyle(ChatFormatting.RED));
+            else {
+                lines.add(label("deposit", value.toString(), price).withStyle(ChatFormatting.AQUA));
+                lines.add(label("top_up").withStyle(ChatFormatting.GRAY));
+            }
+            g.renderComponentTooltip(font, lines, mx, my);
+        } else if (hovered != null) {
+            var o = hovered;
+            var d = o.detail();
+            var e = entry(o);
+            var lines = new ArrayList<Component>();
+            lines.add(e.stack.getHoverName());
+            lines.add(label("total", o.count().toString()).withStyle(ChatFormatting.AQUA));
+            if (!d.auto() || o.count().signum() > 0 || o.cost().signum() > 0)
+                lines.add(label(d.auto() ? "batch" : "unit", o.cost().toString()).withStyle(ChatFormatting.GOLD));
+            lines.add(Component.translatable("create_emc.tech." + (d.auto() ? "made" : "direct")));
+            if (d.auto() && d.required() == 0 && d.locked() == 0) lines.add(label("craft"));
+            for (var tech : Tech.values()) if (((d.required() | d.locked()) & tech.bit()) != 0)
+                lines.add(tech.title().copy().withStyle((d.locked() & tech.bit()) != 0 ? ChatFormatting.RED : ChatFormatting.GREEN));
+            if (!d.missing().isEmpty()) lines.add(label("missing", d.missing().getHoverName(), d.shortage()).withStyle(ChatFormatting.RED));
+            if (o.cost().compareTo(menu.balance) > 0) lines.add(label("lack", o.cost().subtract(menu.balance)).withStyle(ChatFormatting.RED));
+            lines.add(Component.literal(e.id.toString()).withStyle(ChatFormatting.DARK_GRAY));
+            lines.add(label("clicks").withStyle(ChatFormatting.GRAY));
+            lines.add(label("shortcuts").withStyle(ChatFormatting.GRAY));
+            g.renderComponentTooltip(font, lines, mx, my);
+        } else if (x >= 190 && x < 245 && y >= 28 && y < 44) {
+            g.renderTooltip(font, label("skills"), mx, my);
+        } else if (hoveredSlot != null && hoveredSlot.index == CHARGER) {
+            chargerTooltip(g, mx, my);
+        } else if (x >= 189 && x < 287 && y >= 6 && y < 26) {
+            g.renderTooltip(font, Component.literal(menu.balance + " EMC"), mx, my);
+        } else if (hoveredSlot != null && hoveredSlot.index == RECYCLE) {
+            var stack = menu.getCarried();
+            var lines = new ArrayList<Component>();
+            long price = payout(Prices.client, stack);
+            lines.add(label("recycle"));
+            starValue(lines, stack, price);
+            lines.add(label("payout", price));
+            g.renderComponentTooltip(font, lines, mx, my);
+        } else if (hoveredSlot != null && hoveredSlot.index == UPGRADE && !menu.module()) {
+            g.renderTooltip(font, label("auto_help"), mx, my);
+        } else renderTooltip(g, mx, my);
+    }
+
+    private void scrollTo(double y) {
+        row = Mth.clamp((int)Math.round((y - topPos - 50) * maxRow() / 94.0), 0, maxRow());
+    }
+
+    @Override public boolean mouseScrolled(double x, double y, double dx, double dy) {
+        if (!menu.storageView && dy != 0) {
+            row = Mth.clamp(row - (int)Math.signum(dy), 0, maxRow());
+            return true;
+        }
+        return super.mouseScrolled(x, y, dx, dy);
+    }
+
+    @Override public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
+        if (draggingScroll) { scrollTo(y); return true; }
+        if (button == consumed) return true;
+        return super.mouseDragged(x, y, button, dx, dy);
+    }
+
+    @Override public boolean mouseReleased(double x, double y, int button) {
+        draggingScroll = false;
+        if (consumed != -1) {
+            if (button == consumed) consumed = -1;
+            return true;
+        }
+        return super.mouseReleased(x, y, button);
+    }
+
+    private boolean directSlot(int index) {
+        return index != menu.lockedSlot() && (playerSlot(index) || menu.storageView && cargoSlot(index));
+    }
+
+    private void transfer(int index, ItemStack stack, int button) {
+        menu.notice = null;
+        consumed = button;
+        PacketDistributor.sendToServer(new Transfer(menu.session, ++menu.sequence, menu.storageView,
+                index, button == 1, stack.copy()));
+    }
+
+    private Slot slotAt(double x, double y) {
+        for (var slot : menu.slots)
+            if (slot.isActive() && isHovering(slot.x, slot.y, 16, 16, x, y)) return slot;
+        return null;
+    }
+
+    @Override public boolean mouseClicked(double x, double y, int button) {
+        if (minecraft.options.keyInventory.matchesMouse(button)) { onClose(); return true; }
+        if (consumed != -1) return true;
+        if (showSkills) { showSkills = false; consumed = button; return true; }
+        if (!search.isMouseOver(x, y)) setFocused(null);
+        if (exchangeTab.isMouseOver(x, y) || storageTab.isMouseOver(x, y)) {
+            consumed = button;
+            (storageTab.isMouseOver(x, y) ? storageTab : exchangeTab).mouseClicked(x, y, button);
+            return true;
+        }
+        if (!menu.storageView && x >= leftPos + 173 && x < leftPos + 182 && y >= topPos + 42 && y < topPos + 152) {
+            draggingScroll = true;
+            consumed = button;
+            scrollTo(y);
+            return true;
+        }
+        var slot = slotAt(x, y);
+        if (button == 0 || button == 1) {
+            var carried = menu.getCarried();
+            if (!carried.isEmpty() && overExchange(x, y) && !hasControlDown()) {
+                transfer(CURSOR, carried, button);
+                return true;
+            }
+            if (slot != null && slot.index == RECYCLE && !carried.isEmpty()) {
+                transfer(RECYCLE, carried, button);
+                return true;
+            }
+            if (slot != null && directSlot(slot.index) && slot.hasItem() && carried.isEmpty()
+                    && (!hasControlDown() || hasShiftDown())) {
+                transfer(slot.index, slot.getItem(), button);
+                return true;
+            }
+        }
+        var o = hit(x, y);
+        if (o != null && button >= 0 && button <= 2) {
+            consumed = button;
+            int dest = toGrid != 0 ? toGrid : hasShiftDown() && button == 0 ? SHIFT : CURSOR;
+            if (button == 2) send(FAVORITE, o.index(), 0);
+            else if (o.count().signum() > 0) {
+                send(button == 1 ? ONE : TAKE, o.index(), dest);
+                toGrid = 0;
+            }
+            return true;
+        }
+        if (!menu.storageView && slot != null && slot.index >= 1 && slot.index <= 9 && hasAltDown()) {
+            consumed = button;
+            toGrid = toGrid == slot.index ? 0 : slot.index;
+            return true;
+        }
+        return super.mouseClicked(x, y, button);
+    }
+
+    @Override public boolean keyPressed(int key, int scan, int mods) {
+        if (key == GLFW.GLFW_KEY_ESCAPE) { onClose(); return true; }
+        if (search.isFocused() && search.visible) {
+            if (key == GLFW.GLFW_KEY_ENTER) setFocused(null);
+            else search.keyPressed(key, scan, mods);
+            return true;
+        }
+        if (minecraft.options.keyInventory.matches(key, scan)) { onClose(); return true; }
+        if (!menu.storageView && hovered != null) for (int i = 0; i < 9; i++)
+            if (minecraft.options.keyHotbarSlots[i].matches(key, scan)) {
+                send(TAKE, hovered.index(), HOTBAR + i);
+                return true;
+            }
+        return super.keyPressed(key, scan, mods);
+    }
+}

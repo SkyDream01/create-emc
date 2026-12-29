@@ -41,16 +41,31 @@ public final class EnergyStore {
     boolean hasStar() { return slots.getItem(0).getItem() instanceof KleinStar; }
     long starBalance() { return hasStar() ? new Port(entity()).limit(false) : 0; }
 
+    private static int starFraction(ItemStack stack) {
+        var data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY);
+        return Math.clamp(data.copyTag().getInt(FRACTION), 0, (int) UNIT - 1);
+    }
+
+    public static boolean invalidStarCharge(ItemStack stack) {
+        if (!(stack.getItem() instanceof KleinStar star)) return false;
+        long stored = star.getStoredEmc(stack);
+        return stored < 0 || stored > star.getMaximumEmc(stack);
+    }
+
+    // A device may already have put a fraction of an EMC into the last unit of capacity.
+    public static long wholeChargeRoom(ItemStack stack) {
+        if (!(stack.getItem() instanceof KleinStar star) || invalidStarCharge(stack)) return 0;
+        return Math.max(0, star.getNeededEmc(stack) - (starFraction(stack) == 0 ? 0 : 1));
+    }
+
     // The sub-EMC part follows the actual holder, even when the star is removed.
     // For external ProjectE blocks the rounding remainder belongs to that block.
     record Port(BlockEntity owner) {
         private ItemStack star() { return ((Device) owner).store().slots.getItem(0); }
 
         private long fraction() {
-            var tag = owner instanceof Device
-                    ? star().getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag()
-                    : owner.getPersistentData();
-            return Math.clamp(tag.getInt(FRACTION), 0, (int) UNIT - 1);
+            if (owner instanceof Device) return starFraction(star());
+            return Math.clamp(owner.getPersistentData().getInt(FRACTION), 0, (int) UNIT - 1);
         }
 
         long limit(boolean deposit) {
@@ -59,6 +74,7 @@ public final class EnergyStore {
                 whole = deposit ? block.insertEmc(Long.MAX_VALUE, SIMULATE) : block.extractEmc(Long.MAX_VALUE, SIMULATE);
             } else {
                 var stack = star();
+                if (invalidStarCharge(stack)) return 0;
                 var holder = (KleinStar) stack.getItem();
                 whole = deposit ? holder.getNeededEmc(stack) : holder.getStoredEmc(stack);
             }

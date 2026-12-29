@@ -39,6 +39,7 @@ public final class CreateEmcPonder implements PonderPlugin {
 
     @Override
     public void registerScenes(PonderSceneRegistrationHelper<ResourceLocation> helper) {
+        helper.addStoryBoard(CreateEmc.BACKPACK.getId(), "energy_backpack", CreateEmcPonder::backpack, EMC);
         helper.addStoryBoard(CreateEmc.CRATE_ITEM.getId(), "energy_crate", CreateEmcPonder::energyCrate, EMC);
         helper.addStoryBoard(CreateEmc.CRATE_ITEM.getId(), "crate_and_cannon", CreateEmcPonder::cannonSupply, EMC)
                 .orderAfter("energy_crate");
@@ -61,8 +62,70 @@ public final class CreateEmcPonder implements PonderPlugin {
                 .item(CreateEmc.CRATE_ITEM.get())
                 .addToIndex()
                 .register();
-        helper.addToTag(EMC).add(CreateEmc.CRATE_ITEM.getId()).add(CreateEmc.MODULE.getId())
+        helper.addToTag(EMC).add(CreateEmc.CRATE_ITEM.getId()).add(CreateEmc.MODULE.getId()).add(CreateEmc.BACKPACK.getId())
                 .add(CreateEmc.HEATER.getId()).add(CreateEmc.TANK.getId()).add(CreateEmc.MOTOR.getId()).add(CreateEmc.COLLECTOR.getId());
+    }
+
+    private static void backpack(SceneBuilder builder, SceneBuildingUtil util) {
+        var scene = new CreateSceneBuilder(builder);
+        scene.title("energy_backpack", "Assembling and using the Energy Backpack");
+        scene.configureBasePlate(0, 0, 5);
+        scene.scaleSceneView(.78f);
+        scene.showBasePlate();
+        var center = util.grid().at(2, 3, 2);
+        var face = util.vector().blockSurface(center, Direction.WEST);
+        var level = net.minecraft.client.Minecraft.getInstance().level;
+        var recipe = level == null ? null : level.getRecipeManager().byKey(CreateEmc.BACKPACK.getId()).orElse(null);
+        for (int y = -2; y <= 2; y++) {
+            for (int z = -2; z <= 2; z++) {
+                if (Math.abs(y) + Math.abs(z) == 4) continue;
+                var pos = center.offset(0, y, z);
+                scene.world().showSection(util.select().position(pos), Direction.DOWN);
+                if (recipe != null && recipe.value().getIngredients().size() == 25) {
+                    var options = recipe.value().getIngredients().get((2 - y) * 5 + z + 2).getItems();
+                    if (options.length != 0)
+                        scene.world().modifyBlockEntity(pos,
+                                com.simibubi.create.content.kinetics.crafter.MechanicalCrafterBlockEntity.class,
+                                crafter -> crafter.getInventory().setStackInSlot(0, options[0].copy()));
+                }
+            }
+            scene.idle(6);
+        }
+        scene.overlay().showText(100).pointAt(face).placeNearTarget().text("Arrange 21 Mechanical Crafters in a five-by-five square without corners. Load each crafter as shown.");
+        scene.idle(110);
+        scene.overlay().showControls(face, Pointing.DOWN, 65).withItem(PEItems.TRANSMUTATION_TABLET.asStack());
+        scene.overlay().showText(105).attachKeyFrame().pointAt(face).placeNearTarget().text("Put a Transmutation Tablet in the center. Empty both Omega stars and the Energy Crate first.");
+        scene.idle(110);
+        scene.effects().indicateSuccess(center);
+        scene.world().hideSection(util.select().fromTo(center.offset(0, -2, -2), center.offset(0, 2, 2)), Direction.UP);
+        scene.idle(20);
+        var depot = util.grid().at(1, 1, 2);
+        var top = util.vector().topOf(depot);
+        scene.world().showSection(util.select().position(depot), Direction.DOWN);
+        scene.world().createItemOnBeltLike(depot, Direction.DOWN, CreateEmc.BACKPACK.toStack());
+        scene.idle(10);
+        scene.overlay().showControls(top, Pointing.DOWN, 80).rightClick().withItem(CreateEmc.BACKPACK.toStack());
+        scene.overlay().showText(135).attachKeyFrame().pointAt(top).placeNearTarget().text("Sneak-use to equip. Open your inventory to transmute, or right-click a held pack. Learn Mechanical Crafting to exchange empty packs.");
+        scene.idle(145);
+        scene.overlay().showControls(top, Pointing.DOWN, 75).withItem(new net.minecraft.world.item.ItemStack(Items.DIRT, 16));
+        scene.overlay().showText(135).attachKeyFrame().pointAt(top).placeNearTarget().text("All icons share your balance. At 64 EMC, prices of 1 and 2 show 64 and 32. Spend 16 EMC and both update to 48 and 24.");
+        scene.idle(145);
+        scene.overlay().showControls(top, Pointing.DOWN, 70).leftClick().withItem(Items.IRON_INGOT.getDefaultInstance());
+        scene.overlay().showText(120).attachKeyFrame().pointAt(top).placeNearTarget().text("In Exchange, click inventory items or offer them on the grid. Left sells the stack and right sells one. Items without EMC stay put.");
+        scene.idle(130);
+        scene.overlay().showControls(top, Pointing.DOWN, 70).withItem(Items.CHEST.getDefaultInstance());
+        scene.overlay().showText(115).attachKeyFrame().pointAt(top).placeNearTarget().text("In Storage, click to transfer items to or from the 27 slots. Ctrl-click to pick up items for crafting, equipping or learning.");
+        scene.idle(125);
+        scene.overlay().showControls(top, Pointing.DOWN, 75).withItem(CreateEmc.MODULE.toStack());
+        scene.overlay().showText(130).attachKeyFrame().pointAt(top).placeNearTarget().text("Install the module separately. Learn technology books in the recycling slot. Gold marks show recipes that can use your stock and EMC.");
+        scene.idle(140);
+        scene.overlay().showControls(top, Pointing.DOWN, 60).withItem(Items.CRAFTING_TABLE.getDefaultInstance());
+        scene.overlay().showText(115).attachKeyFrame().pointAt(top).placeNearTarget().text("Alt-click a crafting cell, then choose a material. Successful automatic crafts teach valued products and intermediates.");
+        scene.idle(125);
+        scene.overlay().showControls(top, Pointing.DOWN, 80).withItem(PEItems.KLEIN_STAR_EIN.asStack());
+        scene.overlay().showText(135).attachKeyFrame().pointAt(top).placeNearTarget().text("Ctrl-click a Klein Star and place it beside your EMC balance to charge it. Selling the star counts its base value and stored EMC.");
+        scene.idle(145);
+        scene.markAsFinished();
     }
 
     private static void energyCrate(SceneBuilder builder, SceneBuildingUtil util) {

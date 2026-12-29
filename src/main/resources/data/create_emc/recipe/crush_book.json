@@ -1,20 +1,20 @@
 {
-  "type": "minecraft:crafting_shapeless",
-  "ingredients": [
-    {
-      "item": "minecraft:book"
+  "type": "create:mechanical_crafting",
+  "category": "misc",
+  "accept_mirrored": false,
+  "pattern": ["SXS", "KBK", "XDT"],
+  "key": {
+    "B": { "item": "minecraft:book" },
+    "K": {
+      "type": "neoforge:components",
+      "items": "projecte:klein_star_drei",
+      "components": { "projecte:stored_emc": 800000 }
     },
-    {
-      "item": "projecte:medium_covalence_dust"
-    },
-    {
-      "item": "create:crushing_wheel"
-    },
-    {
-      "item": "create:crushing_wheel"
-    }
-  ],
-  "result": {
-    "id": "create_emc:crush_book"
-  }
+    "D": { "item": "projecte:medium_covalence_dust" },
+    "S": { "item": "create:brass_sheet" },
+    "T": { "item": "create:electron_tube" },
+    "X": { "item": "create:crushing_wheel" }
+  },
+  "result": { "id": "create_emc:crush_book", "count": 1 },
+  "show_notification": false
 }

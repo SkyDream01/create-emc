@@ -113,6 +113,40 @@ public final class CrateGameTests {
     }
 
     @GameTest(template = "crate_test")
+    public static void durabilityReservationsRespectToolCount(GameTestHelper test) {
+        var tool = new ItemStack(Items.IRON_PICKAXE);
+        tool.setDamageValue(tool.getMaxDamage() - 3);
+        var key = ItemInfo.fromStack(tool);
+        var stock = new State(List.of(tool));
+        for (long uses : new long[]{0, -1, -3, Long.MIN_VALUE}) {
+            test.assertValueEqual(stock.useDurability(s -> s.is(Items.IRON_PICKAXE), uses), 0L, "Invalid uses " + uses);
+            test.assertValueEqual(stock.stock(), java.util.Map.of(key, 1L), "Invalid demand must not create tools");
+        }
+        test.assertValueEqual(stock.useDurability(s -> s.is(Items.IRON_PICKAXE), 2), 2L, "Wear one tool");
+        test.assertValueEqual(stock.useDurability(s -> s.is(Items.IRON_PICKAXE), Long.MAX_VALUE), 1L, "Only one use remains");
+        test.assertTrue(stock.stock().isEmpty(), "Broken tool removed");
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void cannonIgnoresNonPositiveDemands(GameTestHelper test) {
+        var crate = crate(test, Items.DIAMOND).crate;
+        test.setBlock(CRATE.east(), AllBlocks.SCHEMATICANNON.get());
+        test.setBlock(CRATE.east(2), Blocks.BARREL);
+        SchematicannonBlockEntity cannon = test.getBlockEntity(CRATE.east());
+        net.minecraft.world.level.block.entity.BarrelBlockEntity barrel = test.getBlockEntity(CRATE.east(2));
+        barrel.setItem(0, new ItemStack(Items.STONE, 3));
+        var stone = new StackRequirement(new ItemStack(Items.STONE), ItemUseType.CONSUME);
+        var estimate = CannonSupply.estimate(cannon, List.of(crate), List.of(
+                new CannonSupply.Demand(stone, -2), new CannonSupply.Demand(stone, 0),
+                new CannonSupply.Demand(stone, 4)));
+        test.assertValueEqual(estimate.missing(), java.util.Map.of(ItemInfo.fromItem(Items.STONE), 1L),
+                "Three real stones cannot fulfill a four-stone request");
+        test.assertValueEqual(barrel.getItem(0).getCount(), 3, "Estimate must leave the barrel untouched");
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
     public static void crateMenuPredictsSpecialSlotsLikeTheServer(GameTestHelper test) {
         var crate = crate(test, Items.DIAMOND).crate;
         var player = test.makeMockPlayer(GameType.SURVIVAL);
@@ -274,8 +308,8 @@ public final class CrateGameTests {
                 }
             }
             while (grid.size() < 9) grid.add(ItemStack.EMPTY);
-            var input = CraftingInput.of(3, 3, grid);
-            test.assertTrue(recipe.matches(input, level), "Working 3x3 layout for " + id);
+            var input = RecipeTestInputs.grid(recipe, grid);
+            test.assertTrue(recipe.matches(input, level), "Working layout for " + id);
             test.assertTrue(ItemStack.matches(recipe.assemble(input, level.registryAccess()), item.getDefaultInstance()),
                     "One unmodified output for " + id);
             if (item instanceof net.minecraft.world.item.BlockItem) {
@@ -285,7 +319,7 @@ public final class CrateGameTests {
             }
             checked++;
         }
-        test.assertValueEqual(checked, 18, "Five blocks, one module and twelve technology books");
+        test.assertValueEqual(checked, 19, "Five blocks, one backpack, one module and twelve technology books");
         test.succeed();
     }
 
@@ -297,7 +331,7 @@ public final class CrateGameTests {
         var redstone = BuiltInRegistries.CREATIVE_MODE_TAB.get(CreativeModeTabs.REDSTONE_BLOCKS);
         tab.buildContents(parameters);
         redstone.buildContents(parameters);
-        test.assertValueEqual(tab.getDisplayItems().size(), 19, "Complete creative inventory");
+        test.assertValueEqual(tab.getDisplayItems().size(), 20, "Complete creative inventory");
         for (var id : BuiltInRegistries.ITEM.keySet()) {
             if (!id.getNamespace().equals(CreateEmc.ID)) continue;
             var stack = BuiltInRegistries.ITEM.get(id).getDefaultInstance();

@@ -1,7 +1,6 @@
 package dev.createemc.mixin;
 
 import dev.createemc.tech.*;
-import moze_intel.projecte.api.ItemInfo;
 import moze_intel.projecte.api.proxy.IEMCProxy;
 import moze_intel.projecte.gameObjs.container.inventory.TransmutationInventory;
 import moze_intel.projecte.gameObjs.container.slots.transmutation.*;
@@ -24,7 +23,7 @@ public abstract class ConsumeMixin {
         if (stack.isEmpty()) return;
         var prices = Prices.of(inv.player);
         if (stack.getItem() instanceof TechBook book) cir.setReturnValue(TechnologyData.canLearn(prices.mask, book.tech));
-        else if (prices.changed(ItemInfo.fromItem(stack.getItem()))) {
+        else if (prices.handlesSale(stack)) {
             // The sale cap applies to all variants, including renamed stacks.
             cir.setReturnValue(prices.sell(stack) > 0 || (prices.stack(stack) > 0 && !inv.provider.hasKnowledge(stack)));
         }
@@ -35,7 +34,7 @@ public abstract class ConsumeMixin {
         if (stack.isEmpty()) return;
         if (!(stack.getItem() instanceof TechBook book)) {
             var prices = Prices.of(inv.player);
-            if (prices.changed(ItemInfo.fromItem(stack.getItem())) && prices.sell(stack) == 0) {
+            if (prices.handlesSale(stack) && prices.sell(stack) == 0) {
                 ci.cancel();
                 if (inv.player instanceof ServerPlayer player) {
                     boolean known = inv.provider.hasKnowledge(stack);

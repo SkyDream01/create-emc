@@ -1,20 +1,23 @@
 {
-  "type": "minecraft:crafting_shapeless",
-  "ingredients": [
-    {
-      "item": "minecraft:book"
+  "type": "create:mechanical_crafting",
+  "category": "misc",
+  "accept_mirrored": false,
+  "pattern": [" SXS ", "SPTPS", "YKBKY", "SPDPS", " SWS "],
+  "key": {
+    "B": { "item": "minecraft:book" },
+    "K": {
+      "type": "neoforge:components",
+      "items": "projecte:klein_star_sphere",
+      "components": { "projecte:stored_emc": 12800000 }
     },
-    {
-      "item": "projecte:high_covalence_dust"
-    },
-    {
-      "item": "create:blaze_burner"
-    },
-    {
-      "item": "create:blaze_cake"
-    }
-  ],
-  "result": {
-    "id": "create_emc:superheat_book"
-  }
+    "D": { "item": "projecte:high_covalence_dust" },
+    "S": { "item": "create:sturdy_sheet" },
+    "T": { "item": "create:electron_tube" },
+    "P": { "item": "create:precision_mechanism" },
+    "X": { "item": "create:blaze_cake" },
+    "Y": { "item": "create:basin" },
+    "W": { "item": "create:blaze_burner" }
+  },
+  "result": { "id": "create_emc:superheat_book", "count": 1 },
+  "show_notification": false
 }

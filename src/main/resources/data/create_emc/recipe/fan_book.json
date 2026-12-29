@@ -1,17 +1,15 @@
 {
-  "type": "minecraft:crafting_shapeless",
-  "ingredients": [
-    {
-      "item": "minecraft:book"
+  "type": "minecraft:crafting_shaped",
+  "pattern": [" X ", "KBK", " D "],
+  "key": {
+    "B": { "item": "minecraft:book" },
+    "K": {
+      "type": "neoforge:components",
+      "items": "projecte:klein_star_ein",
+      "components": { "projecte:stored_emc": 50000 }
     },
-    {
-      "item": "projecte:low_covalence_dust"
-    },
-    {
-      "item": "create:encased_fan"
-    }
-  ],
-  "result": {
-    "id": "create_emc:fan_book"
-  }
+    "D": { "item": "projecte:low_covalence_dust" },
+    "X": { "item": "create:encased_fan" }
+  },
+  "result": { "id": "create_emc:fan_book", "count": 1 }
 }

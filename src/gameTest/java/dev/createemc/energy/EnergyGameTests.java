@@ -5,15 +5,20 @@ import com.simibubi.create.content.kinetics.KineticNetwork;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
 import com.simibubi.create.content.processing.recipe.HeatCondition;
 import dev.createemc.CreateEmc;
+import dev.createemc.crate.CrateEntity;
 import dev.createemc.tech.FluidFixture;
 import dev.createemc.tech.Prices;
 import dev.createemc.tech.Rules;
 import dev.createemc.tech.Tech;
 import dev.createemc.tech.TechnologyData;
+import java.math.BigInteger;
+import java.util.UUID;
 import moze_intel.projecte.api.capabilities.PECapabilities;
 import moze_intel.projecte.api.capabilities.block_entity.IEmcStorage.EmcAction;
 import moze_intel.projecte.gameObjs.registries.PEBlocks;
+import moze_intel.projecte.gameObjs.registries.PEDataComponentTypes;
 import moze_intel.projecte.gameObjs.items.KleinStar;
+import moze_intel.projecte.gameObjs.container.TransmutationContainer;
 import moze_intel.projecte.gameObjs.registries.PEItems;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -548,6 +553,73 @@ public final class EnergyGameTests {
                     "Live collector work=" + collector.work + " speed=" + collector.getSpeed());
             test.succeed();
         });
+    }
+
+    @GameTest(template = "crate_test")
+    public static void invalidStarsDoNotSupplyOrAbsorbEnergy(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.MOTOR.get());
+        test.setBlock(POS.east(), CreateEmc.CRATE.get());
+        RotaryEntity motor = test.getBlockEntity(POS);
+        CrateEntity crate = test.getBlockEntity(POS.east());
+        var energy = motor.store();
+        crate.insertEmc(17, EmcAction.EXECUTE);
+        try {
+            for (long stored : new long[]{capacity() / UNIT + 1, -1, Long.MAX_VALUE, Long.MIN_VALUE}) {
+                var star = PEItems.KLEIN_STAR_EIN.asStack();
+                star.set(PEDataComponentTypes.STORED_EMC.get(), stored);
+                energy.slots.setItem(0, star.copy());
+                crate.slots().setStackInSlot(CrateEntity.STAR, star.copy());
+                test.assertValueEqual(crate.availableEmc(), 17L, "Only the crate buffer is usable for " + stored);
+                test.assertValueEqual(energy.available(false), 0L, "Invalid star cannot supply energy");
+                test.assertValueEqual(energy.available(true), 0L, "Invalid star cannot receive energy");
+                test.assertValueEqual(wholeChargeRoom(star), 0L, "Reject charging in backpack");
+                energy.change(UNIT);
+                energy.change(-UNIT);
+                test.assertTrue(ItemStack.matches(star, energy.slots.getItem(0)), "Keep invalid star intact");
+            }
+        } finally {
+            // ProjectE cannot serialize a negative charge when GameTest saves its world.
+            energy.slots.clearContent();
+            crate.slots().setStackInSlot(CrateEntity.STAR, ItemStack.EMPTY);
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void starChargerReservesFractionalCapacity(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.MOTOR.get());
+        RotaryEntity motor = test.getBlockEntity(POS);
+        var energy = motor.store();
+        install(energy, capacity() - 3 * UNIT / 2);
+        var star = energy.slots.getItem(0);
+        test.assertValueEqual(wholeChargeRoom(star), 1L, "Half an EMC already occupies the last unit");
+        PEItems.KLEIN_STAR_EIN.get().insertEmc(star, wholeChargeRoom(star), EmcAction.EXECUTE);
+        test.assertValueEqual(wholeChargeRoom(star), 0L, "No additional whole charge fits");
+        test.assertValueEqual(energy.available(true), UNIT / 2, "Device still sees the fractional room");
+        energy.change(UNIT / 2);
+        test.assertValueEqual(energy.starBalance(), capacity(), "Fill exactly to capacity");
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
+    public static void tableRespectsDeviceFractionWhenChargingStar(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.MOTOR.get());
+        RotaryEntity motor = test.getBlockEntity(POS);
+        var energy = motor.store();
+        install(energy, capacity() - 3 * UNIT / 2);
+        var player = net.neoforged.neoforge.common.util.FakePlayerFactory.get(test.getLevel(),
+                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "TableCharge"));
+        var table = new TransmutationContainer(1, player.getInventory());
+        var wallet = table.transmutationInventory.provider;
+        wallet.setEmc(BigInteger.TEN);
+        var input = table.getSlot(0);
+        input.set(energy.slots.removeItemNoUpdate(0));
+        test.assertValueEqual(wallet.getEmc(), BigInteger.valueOf(9), "Only a single whole EMC fits");
+        energy.slots.setItem(0, input.remove(1));
+        test.assertValueEqual(energy.starBalance(), capacity() - UNIT / 2, "Keep the fractional part without overfilling");
+        input.set(energy.slots.removeItemNoUpdate(0));
+        test.assertValueEqual(wallet.getEmc(), BigInteger.valueOf(9), "Reinsertion cannot charge the last fraction");
+        test.succeed();
     }
 
     @GameTest(template = "crate_test")

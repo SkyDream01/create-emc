@@ -1,17 +1,23 @@
 {
-  "type": "minecraft:crafting_shapeless",
-  "ingredients": [
-    {
-      "item": "minecraft:book"
+  "type": "create:mechanical_crafting",
+  "category": "misc",
+  "accept_mirrored": false,
+  "pattern": [" SXS ", "SPTPS", "YKBKY", "SPDPS", " SWS "],
+  "key": {
+    "B": { "item": "minecraft:book" },
+    "K": {
+      "type": "neoforge:components",
+      "items": "projecte:klein_star_sphere",
+      "components": { "projecte:stored_emc": 12800000 }
     },
-    {
-      "item": "projecte:high_covalence_dust"
-    },
-    {
-      "item": "create:mechanical_crafter"
-    }
-  ],
-  "result": {
-    "id": "create_emc:mechanical_book"
-  }
+    "D": { "item": "projecte:high_covalence_dust" },
+    "S": { "item": "create:sturdy_sheet" },
+    "T": { "item": "create:electron_tube" },
+    "P": { "item": "create:precision_mechanism" },
+    "X": { "item": "create:mechanical_crafter" },
+    "Y": { "item": "create:large_cogwheel" },
+    "W": { "item": "minecraft:crafting_table" }
+  },
+  "result": { "id": "create_emc:mechanical_book", "count": 1 },
+  "show_notification": false
 }

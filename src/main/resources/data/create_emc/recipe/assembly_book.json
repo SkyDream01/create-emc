@@ -1,26 +1,24 @@
 {
-  "type": "minecraft:crafting_shapeless",
-  "ingredients": [
-    {
-      "item": "minecraft:book"
+  "type": "create:mechanical_crafting",
+  "category": "misc",
+  "accept_mirrored": false,
+  "pattern": [" SXS ", "SPTPS", "YKBKZ", "SPDPS", " SWS "],
+  "key": {
+    "B": { "item": "minecraft:book" },
+    "K": {
+      "type": "neoforge:components",
+      "items": "projecte:klein_star_sphere",
+      "components": { "projecte:stored_emc": 12800000 }
     },
-    {
-      "item": "projecte:high_covalence_dust"
-    },
-    {
-      "item": "create:deployer"
-    },
-    {
-      "item": "create:belt_connector"
-    },
-    {
-      "item": "create:mechanical_press"
-    },
-    {
-      "item": "create:spout"
-    }
-  ],
-  "result": {
-    "id": "create_emc:assembly_book"
-  }
+    "D": { "item": "projecte:high_covalence_dust" },
+    "S": { "item": "create:sturdy_sheet" },
+    "T": { "item": "create:electron_tube" },
+    "P": { "item": "create:precision_mechanism" },
+    "X": { "item": "create:deployer" },
+    "Y": { "item": "create:mechanical_press" },
+    "Z": { "item": "create:spout" },
+    "W": { "item": "create:belt_connector" }
+  },
+  "result": { "id": "create_emc:assembly_book", "count": 1 },
+  "show_notification": false
 }

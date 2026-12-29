@@ -20,7 +20,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.client.model.data.ModelData;
 
-/** Runs once after client resource loading, without entering a world. */
+/** Resource checks, with an optional end-to-end run in a disposable development world. */
 @EventBusSubscriber(modid = CreateEmc.ID, value = Dist.CLIENT)
 public final class ClientSmokeTest {
     private static boolean ran;
@@ -45,7 +45,11 @@ public final class ClientSmokeTest {
     @SubscribeEvent
     public static void onFrame(RenderFrameEvent.Post event) throws IOException {
         var client = Minecraft.getInstance();
-        if (ran || client.getOverlay() != null || client.screen == null) return;
+        if (ran) {
+            if (Boolean.getBoolean("create_emc.backpackTest")) dev.createemc.backpack.BackpackClientTest.frame(client);
+            return;
+        }
+        if (client.getOverlay() != null || client.screen == null) return;
         ran = true;
         var gui = new GuiGraphics(client, client.renderBuffers().bufferSource());
         int items = 0, states = 0;
@@ -68,6 +72,7 @@ public final class ClientSmokeTest {
         TechProgress.render(gui, 0, 40, 270, -1, -1);
         gui.flush();
         LogUtils.getLogger().info("Client smoke test passed for {} items and {} block states", items, states);
+        if (Boolean.getBoolean("create_emc.backpackTest")) return;
         Files.writeString(Path.of("smoke-result.txt"), "passed");
         client.stop();
     }

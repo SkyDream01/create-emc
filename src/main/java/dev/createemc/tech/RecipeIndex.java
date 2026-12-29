@@ -61,7 +61,9 @@ final class RecipeIndex {
             try {
                 Route route = parse(holder.value(), level);
                 if (route == null || route.inputs().size() > 100 || route.inputs().isEmpty() && route.charges().isEmpty()) continue;
-                outputs.computeIfAbsent(route.output(), k -> new ArrayList<>()).add(route);
+                // Physical crafter only. Keep the recipe for personal valuation, never for planning.
+                if (!(route.output().getItem().value() instanceof dev.createemc.backpack.EnergyBackpack))
+                    outputs.computeIfAbsent(route.output(), k -> new ArrayList<>()).add(route);
                 // Keep both crafting directions, but price these metals from ingots outward.
                 if (metals.stream().anyMatch(metal -> metal.excludesFromPricing(route))) continue;
                 pricingRoutes.add(route);

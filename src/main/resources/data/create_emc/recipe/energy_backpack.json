@@ -1,0 +1,19 @@
+{
+  "type": "create:mechanical_crafting",
+  "category": "misc",
+  "accept_mirrored": false,
+  "pattern": [" SNS ", "SRCRS", "PKTKP", "SRBRS", " SWS "],
+  "key": {
+    "S": { "item": "create:sturdy_sheet" },
+    "N": { "item": "create:netherite_backtank" },
+    "R": { "item": "projecte:red_matter_block" },
+    "C": { "item": "projecte:condenser_mk2" },
+    "P": { "item": "create:precision_mechanism" },
+    "K": { "type": "neoforge:components", "items": "projecte:klein_star_omega", "components": {}, "strict": true },
+    "T": { "item": "projecte:transmutation_tablet" },
+    "B": { "type": "neoforge:components", "items": "create_emc:energy_crate", "components": {}, "strict": true },
+    "W": { "item": "minecraft:crafting_table" }
+  },
+  "result": { "id": "create_emc:energy_backpack", "count": 1 },
+  "show_notification": false
+}
