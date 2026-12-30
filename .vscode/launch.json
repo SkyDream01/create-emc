@@ -16,9 +16,31 @@
       ],
       "vmArgs": [
         "@F:\\Project\\create-emc\\build\\moddev\\clientRunVmArgs.txt",
-        "-Dfml.modFolders\u003dcreate_emc%%F:\\Project\\create-emc\\bin\\main;create_emc%%F:\\Project\\create-emc\\bin\\gameTest"
+        "-Dfml.modFolders\u003dcreate_emc%%F:\\Project\\create-emc\\bin\\main"
       ],
       "cwd": "${workspaceFolder}\\run",
+      "env": {},
+      "console": "internalConsole",
+      "shortenCommandLine": "none"
+    },
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "ClientTest",
+      "presentation": {
+        "group": "Mod Development - create-emc",
+        "order": 1
+      },
+      "projectName": "create-emc",
+      "mainClass": "net.neoforged.devlaunch.Main",
+      "args": [
+        "@F:\\Project\\create-emc\\build\\moddev\\clientTestRunProgramArgs.txt"
+      ],
+      "vmArgs": [
+        "@F:\\Project\\create-emc\\build\\moddev\\clientTestRunVmArgs.txt",
+        "-Dfml.modFolders\u003dcreate_emc_clienttest%%F:\\Project\\create-emc\\bin\\main;create_emc_clienttest%%F:\\Project\\create-emc\\bin\\clientTest"
+      ],
+      "cwd": "${workspaceFolder}\\build\\client-test",
       "env": {},
       "console": "internalConsole",
       "shortenCommandLine": "none"
@@ -29,7 +51,7 @@
       "name": "GameTestServer",
       "presentation": {
         "group": "Mod Development - create-emc",
-        "order": 1
+        "order": 2
       },
       "projectName": "create-emc",
       "mainClass": "net.neoforged.devlaunch.Main",
@@ -38,7 +60,7 @@
       ],
       "vmArgs": [
         "@F:\\Project\\create-emc\\build\\moddev\\gameTestServerRunVmArgs.txt",
-        "-Dfml.modFolders\u003dcreate_emc%%F:\\Project\\create-emc\\bin\\main;create_emc%%F:\\Project\\create-emc\\bin\\gameTest"
+        "-Dfml.modFolders\u003dcreate_emc_gametest%%F:\\Project\\create-emc\\bin\\main;create_emc_gametest%%F:\\Project\\create-emc\\bin\\gameTest"
       ],
       "cwd": "${workspaceFolder}\\run\\gametest",
       "env": {},
@@ -51,7 +73,7 @@
       "name": "Server",
       "presentation": {
         "group": "Mod Development - create-emc",
-        "order": 2
+        "order": 3
       },
       "projectName": "create-emc",
       "mainClass": "net.neoforged.devlaunch.Main",
@@ -60,7 +82,7 @@
       ],
       "vmArgs": [
         "@F:\\Project\\create-emc\\build\\moddev\\serverRunVmArgs.txt",
-        "-Dfml.modFolders\u003dcreate_emc%%F:\\Project\\create-emc\\bin\\main;create_emc%%F:\\Project\\create-emc\\bin\\gameTest"
+        "-Dfml.modFolders\u003dcreate_emc%%F:\\Project\\create-emc\\bin\\main"
       ],
       "cwd": "${workspaceFolder}\\run",
       "env": {},
