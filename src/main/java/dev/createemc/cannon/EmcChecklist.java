@@ -96,8 +96,12 @@ public final class EmcChecklist extends MaterialChecklist {
         append(rows, estimate, "exact_variant", 2);
         if (estimate.plan() != null) {
             var plan = estimate.plan();
+            plan.blocked().forEach((item, reason) -> rows.add(new Row(
+                    item.createStack().getHoverName().copy().append(" · ").append(Component.translatable(reason.translation()))
+                            .withStyle(ChatFormatting.DARK_RED))));
             if (plan.fuel().signum() > 0) rows.add(new Row(Component.translatable("create_emc.tech.fuel", plan.fuel().toString())));
             if (estimate.crafting()) for (ItemInfo item : estimate.missing().keySet()) {
+                if (plan.blocked().containsKey(item)) continue;
                 var tech = estimate.prices().missing(item);
                 if (tech != null) rows.add(new Row(item.createStack().getHoverName().copy().append(" · ")
                         .append(Component.translatable("create_emc.tech.missing", tech.title()))));
@@ -118,6 +122,7 @@ public final class EmcChecklist extends MaterialChecklist {
         boolean first = true;
         for (var entry : estimate.missing().entrySet()) {
             ItemInfo item = entry.getKey();
+            if (estimate.plan() != null && estimate.plan().blocked().containsKey(item)) continue;
             int actual = estimate.prices().value(item) == 0 ? 0 : estimate.prices().exchange(item) == 0 ? 2 : 1;
             if (actual != category) continue;
             if (first) {

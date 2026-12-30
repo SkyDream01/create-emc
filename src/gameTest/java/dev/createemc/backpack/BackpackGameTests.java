@@ -174,6 +174,21 @@ public final class BackpackGameTests {
         t.succeed();
     }
 
+    public static void backpackRetriesRecipeWithoutBottle(GameTestHelper t) {
+        var p = user(t);
+        var menu = fullWithLogs(p, 1);
+        menu.cargo.setItem(0, new ItemStack(Items.HONEY_BOTTLE, 2));
+        menu.cargo.setItem(1, new ItemStack(Items.DEBUG_STICK));
+        var item = ItemInfo.fromItem(Items.COMMAND_BLOCK);
+        var shop = new Fabrication(menu, p, p.getCapability(PECapabilities.KNOWLEDGE_CAPABILITY), Prices.of(p));
+        var preview = shop.preview(item, 1);
+        t.assertTrue(preview != null && preview.materials().containsKey(ItemInfo.fromItem(Items.DEBUG_STICK)), "Preview a packable recipe");
+        t.assertTrue(menu.order(p, item, CURSOR, true) == 1 && menu.getCarried().is(Items.COMMAND_BLOCK)
+                && menu.cargo.countItem(Items.HONEY_BOTTLE) == 2 && menu.cargo.countItem(Items.DEBUG_STICK) == 0,
+                "Retry another recipe when a glass bottle cannot fit");
+        t.succeed();
+    }
+
     public static void fullBagCanDeliverWholeBatchesToCursor(GameTestHelper t) {
         var p = user(t);
         var menu = fullWithLogs(p, 4);

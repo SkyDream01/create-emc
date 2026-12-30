@@ -173,6 +173,10 @@ public final class Prices {
                 .filter(route -> !underpriced.contains(route)).toList());
     }
 
+    public Set<ItemInfo> craftable(Set<ItemInfo> sources) {
+        return index.craftable(sources, route -> allowed(route) && !underpriced.contains(route));
+    }
+
     public Set<ItemInfo> recipeOutputs() { return Collections.unmodifiableSet(index.outputs.keySet()); }
 
     public Tech missing(ItemInfo item) {

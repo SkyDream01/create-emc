@@ -7,6 +7,7 @@ import com.simibubi.create.foundation.item.IItemHandler;
 import com.simibubi.create.foundation.item.ItemHandlerHelper;
 import com.simibubi.create.foundation.item.ResourceHandlerItemAdapter;
 import com.yaskulsky.equivox.api.ItemInfo;
+import dev.createemc.crafting.CraftingPlanner.Request;
 import dev.createemc.crafting.CraftingPlanner.State;
 import dev.createemc.crate.CrateEntity;
 import java.math.BigInteger;
@@ -19,6 +20,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.Containers;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.neoforged.neoforge.capabilities.Capabilities;
 
 public final class CannonSupply {
@@ -47,37 +49,33 @@ public final class CannonSupply {
         Allocation stock = reserve(cannon, crates, demands);
         if (stock.shortages.isEmpty()) return new Shot(cannon, stock, null, null, null);
 
-        Shot best = null;
+        var requests = requests(stock.shortages);
         Shot cheapest = null;
         int furthest = -1;
+        StackRequirement missing = stock.shortages.getFirst().requirement;
         for (CrateEntity crate : crates) {
-            State state = stock.crates.get(crate);
             var planner = crate.planner();
-            int fulfilled = 0;
-            for (Demand demand : stock.shortages) {
-                ItemStack item = demand.requirement.stack;
-                long count = units(demand);
-                State supplied = planner.acquire(state, item, count, false);
-                if (supplied == null) break;
-                if (demand.damage()) {
-                    ItemStack worn = item.copyWithCount(1);
-                    worn.setDamageValue(worn.getDamageValue() + 1);
-                    if (worn.getDamageValue() < worn.getMaxDamage()) supplied.addStack(worn);
+            var plan = planner.acquireAll(stock.crates.get(crate), requests, false, crate::canFit);
+            if (plan != null && (cheapest == null || plan.improvesOn(cheapest.plan))) {
+                cheapest = new Shot(cannon, stock, crate, plan, null);
+                if (plan.cost().signum() == 0) break;
+            }
+            if (planner.reached() > furthest && planner.failedRequest() != null) {
+                furthest = planner.reached();
+                var failed = planner.failedRequest();
+                for (var demand : stock.shortages) {
+                    if (demand.damage() == failed.damage() && ItemInfo.fromStack(demand.requirement.stack).equals(failed.item())) {
+                        missing = demand.requirement;
+                        break;
+                    }
                 }
-                state = supplied;
-                fulfilled++;
-            }
-            if (fulfilled == stock.shortages.size() && crate.canFit(state)) {
-                if (cheapest == null || state.improvesOn(cheapest.plan)) cheapest = new Shot(cannon, stock, crate, state, null);
-                continue;
-            }
-            if (fulfilled == stock.shortages.size()) fulfilled--;
-            if (fulfilled > furthest) {
-                furthest = fulfilled;
-                best = new Shot(cannon, stock, null, null, stock.shortages.get(fulfilled).requirement);
             }
         }
-        return cheapest == null ? best : cheapest;
+        return cheapest != null ? cheapest : new Shot(cannon, stock, null, null, missing);
+    }
+
+    private static List<Request> requests(List<Demand> shortages) {
+        return shortages.stream().map(d -> new Request(ItemInfo.fromStack(d.requirement.stack), d.count, d.damage())).toList();
     }
 
     public record Estimate(boolean crafting, BigInteger emc, Map<ItemInfo, Long> missing,
@@ -86,31 +84,29 @@ public final class CannonSupply {
     public static Estimate estimate(SchematicannonBlockEntity cannon, List<CrateEntity> crates, List<Demand> demands) {
         if (cannon.hasCreativeCrate) return new Estimate(crates.stream().anyMatch(CrateEntity::hasModule), BigInteger.ZERO, Map.of(), null, null);
         Allocation stock = reserve(cannon, crates, demands);
+        var requests = requests(stock.shortages);
         State best = null;
         CrateEntity selected = null;
+        int bestRank = -1;
         for (CrateEntity crate : crates) {
-            State state = stock.crates.get(crate);
-            var planner = crate.planner();
-            for (Demand demand : stock.shortages) {
-                State forecast = planner.acquire(state, demand.requirement.stack, units(demand), true);
-                if (forecast != null) state = forecast;
-            }
-            if (best == null || state.missing().isEmpty() && !best.missing().isEmpty()
-                    || state.missing().isEmpty() == best.missing().isEmpty()
-                    && (crate.hasModule() == selected.hasModule() || state.missing().isEmpty()
-                    ? state.improvesOn(best) : crate.hasModule())) {
+            var state = crate.planner().acquireAll(stock.crates.get(crate), requests, true, crate::canFit);
+            if (state == null) continue;
+            // A real, affordable shot takes precedence over a cheaper quote from an empty crate.
+            int rank = !state.missing().isEmpty() || !state.blocked().isEmpty() ? (crate.hasModule() ? 1 : 0)
+                    : state.cost().compareTo(BigInteger.valueOf(crate.availableEmc())) <= 0 ? 3 : 2;
+            if (rank > bestRank || rank == bestRank && state.improvesOn(best)) {
+                bestRank = rank;
                 best = state;
                 selected = crate;
             }
         }
+        if (best == null) {
+            var missing = new LinkedHashMap<ItemInfo, Long>();
+            for (var request : requests) missing.merge(request.item(), request.count(),
+                    (a, b) -> a > Long.MAX_VALUE - b ? Long.MAX_VALUE : a + b);
+            return new Estimate(false, BigInteger.ZERO, missing, crates.isEmpty() ? null : crates.getFirst().prices(), null);
+        }
         return new Estimate(selected.hasModule(), best.cost(), best.missing(), selected.prices(), best);
-    }
-
-    private static long units(Demand demand) {
-        if (!demand.damage()) return demand.count;
-        ItemStack tool = demand.requirement.stack;
-        int durability = Math.max(1, tool.getMaxDamage() - tool.getDamageValue());
-        return 1 + (demand.count - 1) / durability;
     }
 
     private static Allocation reserve(SchematicannonBlockEntity cannon, List<CrateEntity> crates, List<Demand> demands) {
@@ -145,12 +141,13 @@ public final class CannonSupply {
             if (!level.isLoaded(pos) || level.getBlockEntity(pos) instanceof CrateEntity) continue;
             var inventory = level.getCapability(Capabilities.Item.BLOCK, pos, direction.getOpposite());
             if (inventory == null) continue;
+            var source = level.getBlockEntity(pos);
             IItemHandler handler = new ResourceHandlerItemAdapter(inventory);
             for (int slot = 0; slot < handler.getSlots(); slot++) {
                 ItemStack stack = handler.getStackInSlot(slot);
                 if (stack.isEmpty()) continue;
                 ItemStack available = handler.extractItem(slot, stack.getCount(), true);
-                if (!available.isEmpty()) slots.add(new ExternalSlot(handler, slot, available.copy()));
+                if (!available.isEmpty()) slots.add(new ExternalSlot(direction, source, slot, available.copy()));
             }
         }
         return slots;
@@ -178,10 +175,14 @@ public final class CannonSupply {
 
         public boolean commit() {
             if (committed) return true;
-            if (missing != null) return false;
+            if (missing != null || cannon.isRemoved()) return false;
             Map<ExternalSlot, ItemStack> extracted = new LinkedHashMap<>();
             for (ExternalSlot slot : allocation.external) {
                 if (slot.used == 0) continue;
+                if (!slot.recheck(cannon)) {
+                    extracted.forEach(this::returnItem);
+                    return false;
+                }
                 ItemStack stack = slot.handler.extractItem(slot.index, slot.used, false);
                 extracted.put(slot, stack);
                 if (stack.getCount() != slot.used || !ItemStack.isSameItemSameComponents(stack, slot.initial)) {
@@ -221,16 +222,32 @@ public final class CannonSupply {
     }
 
     private static final class ExternalSlot {
-        private final IItemHandler handler;
+        private final Direction direction;
+        private final BlockEntity source;
+        private IItemHandler handler;
         private final int index;
         private final ItemStack initial;
         private ItemStack worn = ItemStack.EMPTY;
         private int used;
 
-        private ExternalSlot(IItemHandler handler, int index, ItemStack initial) {
-            this.handler = handler;
+        private ExternalSlot(Direction direction, BlockEntity source, int index, ItemStack initial) {
+            this.direction = direction;
+            this.source = source;
             this.index = index;
             this.initial = initial;
+        }
+
+        // Capabilities can be wrapped or invalidated between simulation and extraction.
+        private boolean recheck(SchematicannonBlockEntity cannon) {
+            Level level = cannon.getLevel();
+            var pos = cannon.getBlockPos().relative(direction);
+            if (level == null || !level.isLoaded(pos) || level.getBlockEntity(pos) != source) return false;
+            var current = level.getCapability(Capabilities.Item.BLOCK, pos, direction.getOpposite());
+            if (current == null) return false;
+            handler = new ResourceHandlerItemAdapter(current);
+            if (index >= handler.getSlots()) return false;
+            var sample = handler.extractItem(index, used, true);
+            return sample.getCount() == used && ItemStack.isSameItemSameComponents(sample, initial);
         }
 
         private long reserve(Demand demand, long count) {

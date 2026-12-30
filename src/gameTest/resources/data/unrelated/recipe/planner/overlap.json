@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    "#unrelated:signal",
+    "#unrelated:valuable",
+    "#unrelated:valuable"
+  ],
+  "result": {
+    "id": "minecraft:light"
+  }
+}

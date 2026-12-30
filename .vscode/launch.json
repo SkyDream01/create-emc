@@ -12,13 +12,35 @@
       "projectName": "create-emc",
       "mainClass": "net.neoforged.devlaunch.Main",
       "args": [
-        "@${workspaceFolder}/build/moddev/clientRunProgramArgs.txt"
+        "@C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\build\\moddev\\clientRunProgramArgs.txt"
       ],
       "vmArgs": [
-        "@${workspaceFolder}/build/moddev/clientRunVmArgs.txt",
-        "-Dfml.modFolders=create_emc%%${workspaceFolder}/bin/main;create_emc%%${workspaceFolder}/bin/gameTest"
+        "@C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\build\\moddev\\clientRunVmArgs.txt",
+        "-Dfml.modFolders\u003dcreate_emc%%C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\bin\\main"
       ],
-      "cwd": "${workspaceFolder}/run/26.3/client",
+      "cwd": "${workspaceFolder}\\run\\26.3\\client",
+      "env": {},
+      "console": "internalConsole",
+      "shortenCommandLine": "none"
+    },
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "ClientTest",
+      "presentation": {
+        "group": "Mod Development - create-emc",
+        "order": 1
+      },
+      "projectName": "create-emc",
+      "mainClass": "net.neoforged.devlaunch.Main",
+      "args": [
+        "@C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\build\\moddev\\clientTestRunProgramArgs.txt"
+      ],
+      "vmArgs": [
+        "@C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\build\\moddev\\clientTestRunVmArgs.txt",
+        "-Dfml.modFolders\u003dcreate_emc_clienttest%%C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\bin\\main;create_emc_clienttest%%C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\bin\\clientTest"
+      ],
+      "cwd": "${workspaceFolder}\\build\\client-test",
       "env": {},
       "console": "internalConsole",
       "shortenCommandLine": "none"
@@ -29,18 +51,18 @@
       "name": "GameTestServer",
       "presentation": {
         "group": "Mod Development - create-emc",
-        "order": 1
+        "order": 2
       },
       "projectName": "create-emc",
       "mainClass": "net.neoforged.devlaunch.Main",
       "args": [
-        "@${workspaceFolder}/build/moddev/gameTestServerRunProgramArgs.txt"
+        "@C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\build\\moddev\\gameTestServerRunProgramArgs.txt"
       ],
       "vmArgs": [
-        "@${workspaceFolder}/build/moddev/gameTestServerRunVmArgs.txt",
-        "-Dfml.modFolders=create_emc%%${workspaceFolder}/bin/main;create_emc%%${workspaceFolder}/bin/gameTest"
+        "@C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\build\\moddev\\gameTestServerRunVmArgs.txt",
+        "-Dfml.modFolders\u003dcreate_emc_gametest%%C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\bin\\main;create_emc_gametest%%C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\bin\\gameTest"
       ],
-      "cwd": "${workspaceFolder}/run/26.3/gametest",
+      "cwd": "${workspaceFolder}\\run\\26.3\\gametest",
       "env": {},
       "console": "internalConsole",
       "shortenCommandLine": "none"
@@ -51,18 +73,18 @@
       "name": "Server",
       "presentation": {
         "group": "Mod Development - create-emc",
-        "order": 2
+        "order": 3
       },
       "projectName": "create-emc",
       "mainClass": "net.neoforged.devlaunch.Main",
       "args": [
-        "@${workspaceFolder}/build/moddev/serverRunProgramArgs.txt"
+        "@C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\build\\moddev\\serverRunProgramArgs.txt"
       ],
       "vmArgs": [
-        "@${workspaceFolder}/build/moddev/serverRunVmArgs.txt",
-        "-Dfml.modFolders=create_emc%%${workspaceFolder}/bin/main;create_emc%%${workspaceFolder}/bin/gameTest"
+        "@C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\build\\moddev\\serverRunVmArgs.txt",
+        "-Dfml.modFolders\u003dcreate_emc%%C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\bin\\main"
       ],
-      "cwd": "${workspaceFolder}/run/26.3/server",
+      "cwd": "${workspaceFolder}\\run\\26.3\\server",
       "env": {},
       "console": "internalConsole",
       "shortenCommandLine": "none"

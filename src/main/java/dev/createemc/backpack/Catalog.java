@@ -5,7 +5,6 @@ import static dev.createemc.backpack.BackpackNetwork.*;
 import com.yaskulsky.equivox.api.ItemInfo;
 import com.yaskulsky.equivox.api.capabilities.PECapabilities;
 import dev.createemc.tech.Prices;
-import dev.createemc.tech.Route;
 import java.math.BigInteger;
 import java.util.*;
 import net.minecraft.server.level.ServerPlayer;
@@ -100,20 +99,8 @@ final class Catalog {
         }
         if (shop.module) {
             // Forward ingredient closure rejects unreachable cycles before expensive branch planning.
-            var routes = new ArrayList<Route>();
-            for (var output : shop.prices.recipeOutputs()) routes.addAll(shop.prices.routes(output));
-            possible = new LinkedHashSet<>();
-            boolean changed;
-            do {
-                changed = false;
-                for (var it = routes.iterator(); it.hasNext();) {
-                    var route = it.next();
-                    if (route.inputs().stream().anyMatch(i -> Collections.disjoint(available, i.choices()))) continue;
-                    possible.add(route.output());
-                    changed |= available.add(route.output());
-                    it.remove();
-                }
-            } while (changed);
+            possible = shop.prices.craftable(available);
+            available.addAll(possible);
             shop.planner.restrictTo(available);
             pending.addAll(possible);
             if (expanded) for (var item : shop.prices.recipeOutputs())
@@ -148,14 +135,17 @@ final class Catalog {
                     ItemStack missing = ItemStack.EMPTY;
                     long shortage = 0;
                     var preview = possible.contains(item) ? shop.planner.supply(shop.state, item, 1, true) : null;
-                    if (preview != null && !preview.missing().isEmpty()) {
+                    if (preview != null) required = preview.technology();
+                    if (preview != null && !preview.missing().isEmpty() && preview.blocked().isEmpty()) {
                         var entry = preview.missing().entrySet().iterator().next();
                         missing = entry.getKey().createStack();
                         shortage = entry.getValue();
-                    } else if (!routes.isEmpty()) {
+                    } else if (preview == null && !routes.isEmpty()) {
                         for (var input : routes.getFirst().inputs()) {
                             if (input.choices().isEmpty() || input.choices().stream().anyMatch(x -> possible.contains(x)
                                     || shop.unit(x) > 0 || shop.state.stock().containsKey(x))) continue;
+                            // An unreachable conversion loop is not evidence of a missing base item.
+                            if (input.choices().stream().anyMatch(x -> !shop.prices.routes(x).isEmpty())) continue;
                             missing = input.choices().getFirst().createStack();
                             shortage = input.units();
                             break;

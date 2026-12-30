@@ -27,6 +27,10 @@ import net.neoforged.neoforgespi.language.IModInfo;
 final class RecipeIndex {
     final Map<ItemInfo, List<Route>> outputs = new HashMap<>();
     final Map<ItemInfo, List<Route>> downstream = new HashMap<>();
+    // Unlike downstream (prices), this graph includes every automatable namespace.
+    private record Use(Route route, int slot) {}
+    private final Map<ItemInfo, List<Use>> consumers = new HashMap<>();
+    private final List<Route> withoutItems = new ArrayList<>();
     final List<Route> pricingRoutes = new ArrayList<>();
     final Set<ItemInfo> forbidden = new HashSet<>();
     final Map<ItemInfo, Long> bases = new HashMap<>();
@@ -85,8 +89,15 @@ final class RecipeIndex {
                 Route route = parse(holder.value(), level);
                 if (route == null || route.inputs().size() > 100 || route.inputs().isEmpty() && route.charges().isEmpty()) continue;
                 // Physical crafter only. Keep the recipe for personal valuation, never for planning.
-                if (!(route.output().getItem().value() instanceof dev.createemc.backpack.EnergyBackpack))
+                if (!(route.output().getItem().value() instanceof dev.createemc.backpack.EnergyBackpack)) {
                     outputs.computeIfAbsent(route.output(), k -> new ArrayList<>()).add(route);
+                    if (route.inputs().isEmpty()) withoutItems.add(route);
+                    for (int i = 0; i < route.inputs().size(); i++) {
+                        var use = new Use(route, i);
+                        for (var item : route.inputs().get(i).choices())
+                            consumers.computeIfAbsent(item, k -> new ArrayList<>()).add(use);
+                    }
+                }
                 // Keep automation available independently of personal price discovery.
                 if (!namespaces.contains(holder.id().identifier().getNamespace())) continue;
                 // Keep both crafting directions, but price these metals from ingots outward.
@@ -111,6 +122,27 @@ final class RecipeIndex {
         protectConversions(pricedOutputs);
         protectReversibleBatches(pricedOutputs);
         if (Rules.debug.get()) LogUtils.getLogger().info("Indexed {} EMC routes", pricingRoutes.size());
+    }
+
+    // Reachability is an overestimate. Only the planner checks quantities and EMC.
+    Set<ItemInfo> craftable(Set<ItemInfo> sources, java.util.function.Predicate<Route> enabled) {
+        var result = new LinkedHashSet<ItemInfo>();
+        var pending = new ArrayDeque<>(sources);
+        var matched = new IdentityHashMap<Route, BitSet>();
+        for (var route : withoutItems) if (enabled.test(route) && result.add(route.output())
+                && !sources.contains(route.output())) pending.add(route.output());
+        while (!pending.isEmpty()) {
+            for (var use : consumers.getOrDefault(pending.removeFirst(), List.of())) {
+                var route = use.route;
+                if (result.contains(route.output()) || !enabled.test(route)) continue;
+                var satisfied = matched.computeIfAbsent(route, r -> new BitSet(r.inputs().size()));
+                satisfied.set(use.slot);
+                if (satisfied.cardinality() != route.inputs().size()) continue;
+                result.add(route.output());
+                if (!sources.contains(route.output())) pending.add(route.output());
+            }
+        }
+        return result;
     }
 
     private record Metal(ItemInfo ingot, ItemInfo nugget, ItemInfo block) {
@@ -269,6 +301,8 @@ final class RecipeIndex {
                     : ((CraftingRecipe)recipe).assemble(CraftingInput.EMPTY);
             var ingredients = recipe instanceof MechanicalCraftingRecipe mechanical
                     ? mechanical.getPattern().ingredients().stream().flatMap(Optional::stream).toList()
+                    : recipe instanceof ShapedRecipe shaped
+                    ? shaped.getIngredients().stream().flatMap(Optional::stream).toList()
                     : recipe.placementInfo().ingredients();
             for (var ingredient : ingredients)
                 inputs.add(input(ingredient, 1, false, !(recipe instanceof AbstractCookingRecipe)));
