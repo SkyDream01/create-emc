@@ -10,6 +10,7 @@ import com.simibubi.create.content.schematics.requirement.ItemRequirement.StackR
 import com.simibubi.create.content.schematics.requirement.ItemRequirement;
 import com.simibubi.create.foundation.utility.CreatePaths;
 import com.yaskulsky.equivox.api.ItemInfo;
+import com.yaskulsky.equivox.api.proxy.IEMCProxy;
 import com.yaskulsky.equivox.api.capabilities.PECapabilities;
 import com.yaskulsky.equivox.api.capabilities.block_entity.IEmcStorage.EmcAction;
 import com.yaskulsky.equivox.gameObjs.block_entities.CondenserBlockEntity;
@@ -122,11 +123,12 @@ public final class CrateGameTests {
             Map.entry("cannon_rechecks_module_and_returns_external_items", CrateGameTests::cannonRechecksModuleAndReturnsExternalItems),
             Map.entry("all_survival_items_have_working_recipes", CrateGameTests::allSurvivalItemsHaveWorkingRecipes),
             Map.entry("crate_drops_retain_unused_fuel_even_without_emc", CrateGameTests::crateDropsRetainUnusedFuelEvenWithoutEmc),
+            Map.entry("foreign_recipes_do_not_discount_crops", CrateGameTests::foreignRecipesDoNotDiscountCrops),
             Map.entry("learn_dirt", CrateGameTests::learnDirt),
             Map.entry("removed_crate_rejects_cached_automation_and_emc", CrateGameTests::removedCrateRejectsCachedAutomationAndEmc),
             Map.entry("invalid_saved_crate_cannot_resume_without_a_module", CrateGameTests::invalidSavedCrateCannotResumeWithoutAModule),
             Map.entry("stale_table_output_requires_knowledge_for_both_click_paths", CrateGameTests::staleTableOutputRequiresKnowledgeForBothClickPaths),
-            Map.entry("renamed_zero_value_items_cannot_be_burned", CrateGameTests::renamedZeroValueItemsCannotBeBurned),
+            Map.entry("renamed_slabs_keep_native_resale", CrateGameTests::renamedSlabsKeepNativeResale),
             Map.entry("default_device_drops_stack_with_new_devices", EnergyGameTests::defaultDeviceDropsStackWithNewDevices),
             Map.entry("device_drops_retain_only_fluid_and_settings", EnergyGameTests::deviceDropsRetainOnlyFluidAndSettings),
             Map.entry("removed_tank_cannot_supply_a_second_copy", EnergyGameTests::removedTankCannotSupplyASecondCopy),
@@ -164,18 +166,18 @@ public final class CrateGameTests {
             Map.entry("expected_assembly_charge", CrateGameTests::expectedAssemblyCharge),
             Map.entry("deployer_tool_wear", CrateGameTests::deployerToolWear),
             Map.entry("cannon_rejects_changed_stock_before_spending_emc", CrateGameTests::cannonRejectsChangedStockBeforeSpendingEmc),
-            Map.entry("personal_sale_cannot_fund_repeated_exchanges", CrateGameTests::personalSaleCannotFundRepeatedExchanges),
-            Map.entry("batch_rounding_does_not_mint_emc", CrateGameTests::batchRoundingDoesNotMintEmc),
-            Map.entry("priced_batches_respect_input_budget", CrateGameTests::pricedBatchesRespectInputBudget),
+            Map.entry("discounted_exchanges_allow_resale_profit", CrateGameTests::discountedExchangesAllowResaleProfit),
+            Map.entry("batch_rounding_only_affects_purchases", CrateGameTests::batchRoundingOnlyAffectsPurchases),
+            Map.entry("native_resale_survives_technology_changes", CrateGameTests::nativeResaleSurvivesTechnologyChanges),
             Map.entry("conversion_materials_keep_their_value", CrateGameTests::conversionMaterialsKeepTheirValue),
-            Map.entry("automated_sales_respect_singleplayer_prices", CrateGameTests::automatedSalesRespectSingleplayerPrices),
+            Map.entry("automated_sales_use_native_payouts", CrateGameTests::automatedSalesUseNativePayouts),
             Map.entry("heater_permissions_and_boiler", EnergyGameTests::heaterPermissionsAndBoiler),
             Map.entry("heater_basin", EnergyGameTests::heaterBasin),
             Map.entry("heater_press_resumes", EnergyGameTests::heaterPressResumes),
             Map.entry("heater_auto_boiler", EnergyGameTests::heaterAutoBoiler),
             Map.entry("heater_shared_operation", EnergyGameTests::heaterSharedOperation),
             Map.entry("heater_fallback_and_power", EnergyGameTests::heaterFallbackAndPower),
-            Map.entry("recycling_cannot_profit_from_discounted_lava_buckets", EnergyGameTests::recyclingCannotProfitFromDiscountedLavaBuckets),
+            Map.entry("lava_resale_ignores_bucket_discounts", EnergyGameTests::lavaResaleIgnoresBucketDiscounts),
             Map.entry("crate_migrates_legacy_slots_and_exposes_double_chest_storage", CrateGameTests::crateMigratesLegacySlotsAndExposesDoubleChestStorage),
             Map.entry("revised_recipes_use_new_ingredients_and_return_the_stone", CrateGameTests::revisedRecipesUseNewIngredientsAndReturnTheStone),
             Map.entry("creative_items_use_the_dedicated_tab", CrateGameTests::creativeItemsUseTheDedicatedTab),
@@ -420,6 +422,29 @@ public final class CrateGameTests {
         test.succeed();
     }
 
+    public static void foreignRecipesDoNotDiscountCrops(GameTestHelper test) {
+        var level = test.getLevel();
+        var player = net.neoforged.neoforge.common.util.FakePlayerFactory.get(level,
+                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "CropTest"));
+        var table = new com.yaskulsky.equivox.gameObjs.container.TransmutationContainer(1, player.getInventory());
+        var fire = table.getSlot(9);
+        for (var tech : List.of(Tech.PRESS, Tech.CUT, Tech.MILL, Tech.FAN)) fire.set(tech.book.toStack());
+        var prices = Prices.of(player);
+        var potato = ItemInfo.fromItem(Items.POTATO);
+        test.assertTrue(prices.routes(potato).stream().anyMatch(r -> r.required() == Tech.PRESS.bit()
+                && r.inputs().getFirst().choices().contains(ItemInfo.fromItem(Items.DIRT))),
+                "The foreign pressing fixture remains available for automation");
+        for (var crop : List.of(Items.POTATO, Items.BAKED_POTATO, Items.POISONOUS_POTATO, Items.CARROT, Items.BEETROOT)) {
+            var info = ItemInfo.fromItem(crop);
+            test.assertValueEqual(prices.exchange(info), 64L, "Unrelated recipes cannot discount " + crop);
+            test.assertValueEqual(prices.sell(info.createStack()), 64L, "Native payout for " + crop);
+        }
+        test.assertTrue(fire.mayPlace(potato.createStack()), "Accept potatoes after learning fan processing");
+        fire.set(potato.createStack().copyWithCount(64));
+        test.assertValueEqual(table.transmutationInventory.getAvailableEmcAsLong(), 4096L, "Full potato stack");
+        test.succeed();
+    }
+
     public static void learnDirt(GameTestHelper test) {
         for (boolean shift : new boolean[]{false, true}) {
             var player = net.neoforged.neoforge.common.util.FakePlayerFactory.get(test.getLevel(),
@@ -503,18 +528,20 @@ public final class CrateGameTests {
         test.succeed();
     }
 
-    public static void renamedZeroValueItemsCannotBeBurned(GameTestHelper test) {
+    public static void renamedSlabsKeepNativeResale(GameTestHelper test) {
         var player = net.neoforged.neoforge.common.util.FakePlayerFactory.get(test.getLevel(),
                 new com.mojang.authlib.GameProfile(UUID.randomUUID(), "NamedSlab"));
         TechnologyData.get(test.getLevel()).unlock(player.getUUID(), Tech.ALL);
         var table = new com.yaskulsky.equivox.gameObjs.container.TransmutationContainer(1, player.getInventory());
         var slab = new ItemStack(Items.BLACKSTONE_SLAB, 4);
         slab.set(DataComponents.CUSTOM_NAME, Component.literal("Keep me"));
-        test.assertValueEqual(Prices.of(player).sell(slab), 0L, "A name cannot restore a sub-unit price");
-        test.assertFalse(table.getSlot(9).mayPlace(slab), "Reject zero-value named items in the fire slot");
+        long unit = IEMCProxy.INSTANCE.getSellValue(slab);
+        test.assertTrue(unit > 0 && Prices.of(player).sell(slab) == unit, "Keep Equivox value on renamed slabs");
+        test.assertTrue(table.getSlot(9).mayPlace(slab), "Sub-unit purchase price cannot block resale");
         table.getSlot(27).set(slab.copy());
         table.quickMoveStack(player, 27);
-        test.assertTrue(ItemStack.matches(table.getSlot(27).getItem(), slab), "Shift-click leaves the stack intact");
+        test.assertFalse(table.getSlot(27).hasItem(), "Shift-click sells all slabs");
+        test.assertValueEqual(table.transmutationInventory.getAvailableEmcAsLong(), 4L * unit, "Native slab payout");
         test.succeed();
     }
 
@@ -1278,7 +1305,7 @@ public final class CrateGameTests {
         test.succeed();
     }
 
-    public static void personalSaleCannotFundRepeatedExchanges(GameTestHelper test) {
+    public static void discountedExchangesAllowResaleProfit(GameTestHelper test) {
         crate(test, Items.BOOK);
         var player = net.neoforged.neoforge.common.util.FakePlayerFactory.get(test.getLevel(),
                 new com.mojang.authlib.GameProfile(UUID.randomUUID(), "PriceTest"));
@@ -1287,27 +1314,28 @@ public final class CrateGameTests {
         table.getSlot(9).set(Tech.ALL.book.get().getDefaultInstance());
         var prices = Prices.of(player);
         var proxy = com.yaskulsky.equivox.api.proxy.IEMCProxy.INSTANCE;
-        var item = prices.extensions().stream().filter(i -> prices.value(i) > 0
-                && proxy.getSellValue(i) > prices.value(i) && prices.sell(i.createStack()) == prices.value(i)
-                && i.createStack().getMaxStackSize() >= 2)
-                .min(java.util.Comparator.comparing(ItemInfo::toString)).orElseThrow();
-        long purchase = prices.value(item);
-        test.assertValueEqual(prices.exchange(item), purchase, "Crate exchange retains the discount");
+        var item = ItemInfo.fromItem(Items.OAK_PLANKS);
+        long purchase = prices.exchange(item);
+        long sale = proxy.getSellValue(item);
+        test.assertTrue(purchase > 0 && sale > purchase, "Discounted plank with profitable resale");
         table.getSlot(9).set(item.createStack());
-        test.assertValueEqual(inv.getAvailableEmcAsLong(), purchase, "Fire slot caps even a fresh sample");
+        long balance = sale;
+        test.assertValueEqual(inv.getAvailableEmcAsLong(), balance, "Full payout for a fresh sample");
         for (int i = 0; i < 5; i++) {
             inv.writeIntoOutputSlot(0, item.createStack());
             var bought = table.getSlot(11).remove(1);
             test.assertTrue(bought.is(item.getItem()), "Discounted output is available");
-            test.assertValueEqual(inv.getAvailableEmcAsLong(), 0L, "Deduct only personal EMC");
+            balance -= purchase;
+            test.assertValueEqual(inv.getAvailableEmcAsLong(), balance, "Deduct only personal EMC");
             table.getSlot(9).set(bought);
-            test.assertValueEqual(inv.getAvailableEmcAsLong(), purchase, "No profit on resale");
+            balance += sale;
+            test.assertValueEqual(inv.getAvailableEmcAsLong(), balance, "Keep each purchase and resale spread");
         }
         var source = table.getSlot(27);
         source.set(item.createStack().copyWithCount(2));
         table.quickMoveStack(player, 27);
         test.assertTrue(!source.hasItem(), "Shift sale consumes both items");
-        test.assertValueEqual(inv.getAvailableEmcAsLong(), purchase * 3, "Shift sale caps each item");
+        test.assertValueEqual(inv.getAvailableEmcAsLong(), balance + 2 * sale, "Full payout on shift sale");
         FluidFixture.run(() -> {
             var diamond = new ItemStack(Items.DIAMOND);
             test.assertTrue(proxy.getSellValue(diamond) < prices.stack(diamond), "Fixture applies a loss");
@@ -1316,24 +1344,23 @@ public final class CrateGameTests {
         test.succeed();
     }
 
-    public static void batchRoundingDoesNotMintEmc(GameTestHelper test) {
+    public static void batchRoundingOnlyAffectsPurchases(GameTestHelper test) {
         var f = crate(test, Items.OAK_PLANKS);
         TechnologyData.get(test.getLevel()).unlock(f.owner, Tech.CUT);
         var p = f.crate.prices();
         long log = p.stack(new ItemStack(Items.STRIPPED_OAK_LOG));
-        long plank = p.sell(new ItemStack(Items.OAK_PLANKS));
-        test.assertTrue(plank > 0 && plank * 6 <= log, "Six planks cannot pay more than one log");
-        test.assertValueEqual(p.stack(new ItemStack(Items.OAK_PLANKS)), log / 6L, "Floor the unit price");
-        test.assertValueEqual(p.exchange(ItemInfo.fromItem(Items.OAK_PLANKS)), plank, "Same quote in both directions");
-        FluidFixture.run(() -> test.assertValueEqual(p.sell(new ItemStack(Items.OAK_PLANKS)), 4L, "90% of 5 rounds down once"));
-        test.assertTrue(p.sell(new ItemStack(Items.STICK)) * 12 <= log, "Crafting sticks cannot restore rounded EMC");
+        var plank = ItemInfo.fromItem(Items.OAK_PLANKS);
+        test.assertValueEqual(p.exchange(plank), log / 6L, "Floor the unit purchase price");
+        test.assertValueEqual(p.sell(plank.createStack()), 8L, "Keep native plank resale");
+        FluidFixture.run(() -> test.assertValueEqual(p.sell(plank.createStack()), 7L, "90% of native 8 rounds down once"));
+        test.assertValueEqual(p.exchange(ItemInfo.fromItem(Items.STICK)), 2L, "Vanilla crafting propagates purchase discounts");
         var slab = ItemInfo.fromItem(Items.BLACKSTONE_SLAB);
         test.assertValueEqual(p.exchange(slab), 2L, "Cutting alone leaves blackstone slabs priced");
         test.assertValueEqual(p.sell(slab.createStack()), 2L, "Cutting alone keeps the same payout");
         TechnologyData.get(test.getLevel()).unlock(f.owner, Tech.ALL);
         var all = f.crate.prices();
         test.assertValueEqual(all.exchange(slab), 0L, "A half-EMC slab cannot be bought for a whole EMC");
-        test.assertValueEqual(all.sell(slab.createStack()), 0L, "A half-EMC slab cannot pay a whole EMC");
+        test.assertValueEqual(all.sell(slab.createStack()), 2L, "A sub-unit purchase quote preserves the original payout");
         test.succeed();
     }
 
@@ -1352,7 +1379,7 @@ public final class CrateGameTests {
         test.succeed();
     }
 
-    public static void pricedBatchesRespectInputBudget(GameTestHelper test) {
+    public static void nativeResaleSurvivesTechnologyChanges(GameTestHelper test) {
         var level = test.getLevel();
         for (int scenario = -1; scenario < Tech.values().length; scenario++) {
             var tech = scenario < 0 ? null : Tech.values()[scenario];
@@ -1363,33 +1390,14 @@ public final class CrateGameTests {
             for (var item : BuiltInRegistries.ITEM) {
                 if (item == Items.AIR) continue;
                 var info = ItemInfo.fromItem(item);
-                var routes = prices.routes(info);
-                if (routes.isEmpty()) continue;
-                var payout = BigInteger.valueOf(prices.sell(info.createStack()));
-                for (var route : routes) {
-                    var cost = route.cost(prices::value);
-                    if (cost == null) continue;
-                    var income = payout.multiply(BigInteger.valueOf(route.count()));
-                    if (route.returned() != null) income = income.add(BigInteger.valueOf(prices.sell(route.returned().createStack()))
-                            .multiply(BigInteger.valueOf(route.returnedCount())));
-                    var budget = cost.multiply(route.attempts());
-                    // The two Create metals deliberately retain the ingot's division remainder.
-                    var nugget = item == AllItems.ZINC_INGOT.get() ? AllItems.ZINC_NUGGET.get()
-                            : item == AllItems.BRASS_INGOT.get() ? AllItems.BRASS_NUGGET.get() : null;
-                    if (nugget != null && route.count() == 1 && route.inputs().size() == 9
-                            && route.inputs().stream().allMatch(input -> input.choices().contains(ItemInfo.fromItem(nugget)))) {
-                        test.assertValueEqual(cost, new com.yaskulsky.equivox.shaded.org.apache.commons.math3.fraction.BigFraction(126), "Nine nuggets");
-                        test.assertValueEqual(income, BigInteger.valueOf(128), "Preserve the two EMC remainder");
-                        checked++;
-                        continue;
-                    }
-                    test.assertTrue(income.multiply(budget.getDenominator()).compareTo(budget.getNumerator()) <= 0,
-                            tech + " " + info + " returns " + income + " for " + budget + " EMC");
-                    checked++;
-                }
+                var stack = info.createStack();
+                long original = IEMCProxy.INSTANCE.getSellValue(stack);
+                if (original <= 0) continue;
+                test.assertValueEqual(prices.sell(stack), original, tech + " native resale of " + info);
+                checked++;
             }
-            test.assertTrue(checked > 100, "Recipe audit must cover the loaded pack");
-            com.mojang.logging.LogUtils.getLogger().info("Checked {} priced routes at {}", checked, tech == null ? "base" : tech);
+            test.assertTrue(checked > 100, "Resale audit must cover the loaded pack");
+            com.mojang.logging.LogUtils.getLogger().info("Checked {} native payouts at {}", checked, tech == null ? "base" : tech);
         }
         test.succeed();
     }
@@ -1423,7 +1431,7 @@ public final class CrateGameTests {
         test.succeed();
     }
 
-    public static void automatedSalesRespectSingleplayerPrices(GameTestHelper test) {
+    public static void automatedSalesUseNativePayouts(GameTestHelper test) {
         var f = crate(test, Items.BOOK);
         var level = test.getLevel();
         TechnologyData.get(level).unlock(f.owner, Tech.ALL);
@@ -1457,12 +1465,12 @@ public final class CrateGameTests {
                 condenser.requiredEmc = 8192;
                 condenser.getInput().setStackInSlot(0, extract.get());
                 CondenserBlockEntity.tickServer(level, condenser.getBlockPos(), condenser.getBlockState(), condenser);
-                test.assertValueEqual(condenser.getStoredEmc(), prices.sell(item.createStack()), "No condenser markup");
-                var unsellable = new ItemStack(Items.BLACKSTONE_SLAB);
-                test.assertValueEqual(prices.sell(unsellable), 0L, "A half-EMC slab has no whole payout");
+                test.assertValueEqual(condenser.getStoredEmc(), proxy.getSellValue(item), "Condenser retains native resale");
+                var unsellable = Tech.FAN.book.toStack();
+                test.assertValueEqual(prices.sell(unsellable), 0L, "Technology books cannot be recycled");
                 condenser.getInput().setStackInSlot(0, unsellable);
                 CondenserBlockEntity.tickServer(level, condenser.getBlockPos(), condenser.getBlockState(), condenser);
-                test.assertTrue(condenser.getInput().getStackInSlot(0).is(Items.BLACKSTONE_SLAB),
+                test.assertTrue(condenser.getInput().getStackInSlot(0).is(Tech.FAN.book.get()),
                         "Do not destroy zero-payout inputs");
                 var nugget = ItemInfo.fromItem(Items.GOLD_NUGGET);
                 condenser.setLockInfoFromPacket(nugget);
@@ -1478,7 +1486,7 @@ public final class CrateGameTests {
                 transaction.commit();
             }
             RelayMK1BlockEntity.tickServer(level, relay.getBlockPos(), relay.getBlockState(), relay);
-            test.assertValueEqual(relay.getStoredEmc(), prices.sell(item.createStack()), "No relay markup");
+            test.assertValueEqual(relay.getStoredEmc(), proxy.getSellValue(item), "Relay retains native resale");
             test.assertValueEqual(f.crate.getStoredEmc(), 0L, "Paid for all three extractions");
         } finally {
             server.setSingleplayerProfile(previous);

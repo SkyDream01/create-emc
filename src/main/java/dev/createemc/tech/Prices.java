@@ -35,6 +35,8 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.server.ServerLifecycleHooks;
 
 public final class Prices {
+    // A zero unit cost disables purchases only. A blacklist entry also blocks resale.
+    private static final long FORBIDDEN = -1L;
     private static boolean refreshPending;
     private static RecipeManager manager;
     private static RecipeIndex index;
@@ -78,7 +80,7 @@ public final class Prices {
     private void resolve() {
         // Discover priceable items first. Zero means unavailable, so keep sub-unit
         // ingredients available until their downstream costs have been evaluated.
-        index.forbidden.forEach(i -> changes.put(i, 0L));
+        index.forbidden.forEach(i -> changes.put(i, FORBIDDEN));
         var pack = ItemInfo.fromItem(CreateEmc.BACKPACK.get());
         changes.put(pack, 0L);
         index.minimums.forEach((item, minimum) -> {
@@ -121,7 +123,7 @@ public final class Prices {
         if (Rules.debug.get()) LogUtils.getLogger().info("Technology mask {}: {} price changes", mask, changes.size());
     }
 
-    // Use each whole-EMC quote for both exchange and resale, including when an
+    // Use each whole-EMC purchase quote for downstream costs, including when an
     // intermediate can itself be bought and used in a downstream recipe.
     private void resolveUnitPrices() {
         Map<ItemInfo, BigFraction> bulk = new HashMap<>();
@@ -187,7 +189,7 @@ public final class Prices {
     public long value(ItemInfo item) {
         if (item.hasModifiedComponents() && changes.containsKey(item.itemOnly())) return 0;
         Long price = changes.get(item);
-        return price != null ? price : Knowledge.value(item);
+        return price != null ? Math.max(0L, price) : Knowledge.value(item);
     }
 
     public long exchange(ItemInfo item) { return item.equals(Knowledge.persistent(item)) ? value(item) : 0; }
@@ -211,19 +213,15 @@ public final class Prices {
     }
 
     public long sell(ItemStack stack) {
-        if (stack.isEmpty()) return 0;
-        if (stack.getItem() instanceof KleinStar) return EMCHelper.getEmcSellValue(stack(stack));
-        long original = IEMCProxy.INSTANCE.getSellValue(stack);
-        // A name or other incidental component must not bypass the base item's discount.
+        if (stack.isEmpty() || EnergyStore.invalidStarCharge(stack)) return 0;
         var base = ItemInfo.fromItem(stack.getItem());
-        if (stack.is(CreateEmc.BACKPACK.get()) && !base.equals(ItemInfo.fromStack(stack))) return 0;
         Long price = changes.get(base);
-        if (price == null) return original;
-        if (price <= 0) return 0;
-        long payout = EMCHelper.getEmcSellValue(price);
-        if (original > 0) return Math.min(original, payout);
-        if (Knowledge.value(base) > 0 || !base.equals(ItemInfo.fromStack(stack))) return 0;
-        return payout;
+        if (price != null && price == FORBIDDEN) return 0;
+        // Equivox owns the payout, including loss, components and stored star charge.
+        long original = IEMCProxy.INSTANCE.getSellValue(stack);
+        if (original > 0 || price == null || price <= 0 || Knowledge.value(base) > 0) return original;
+        // Only plain items without native EMC can use a technology-only quote.
+        return base.equals(ItemInfo.fromStack(stack)) ? EMCHelper.getEmcSellValue(price) : 0;
     }
 
     public static Prices singleplayer(Level level) {

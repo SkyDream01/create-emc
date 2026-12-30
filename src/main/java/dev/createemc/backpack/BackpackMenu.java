@@ -222,7 +222,7 @@ public final class BackpackMenu extends AbstractContainerMenu {
 
     static long payout(Prices prices, ItemStack stack) {
         if (stack.isEmpty() || stack.getOrDefault(DataComponents.CONTAINER, ItemContainerContents.EMPTY).getSlots() > 0
-                || stack.has(DataComponents.BUNDLE_CONTENTS) || prices.stack(stack) <= 0) return 0;
+                || stack.has(DataComponents.BUNDLE_CONTENTS)) return 0;
         return prices.sell(stack);
     }
 

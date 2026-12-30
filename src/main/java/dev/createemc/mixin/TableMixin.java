@@ -27,7 +27,7 @@ public abstract class TableMixin {
             if (player instanceof ServerPlayer sp && TechnologyData.learn(sp, book.tech)) source.remove(1);
             cir.setReturnValue(ItemStack.EMPTY);
         } else if (Prices.of(player).handlesSale(stack)) {
-            // Equivox multiplies the capped unit payout by the actual stack size.
+            // Equivox multiplies the unit payout by the actual stack size.
             if (Prices.of(player).sell(stack) > 0) return;
             if (player instanceof ServerPlayer && Prices.of(player).stack(stack) > 0
                     && !transmutationInventory.provider.hasKnowledge(stack)) {

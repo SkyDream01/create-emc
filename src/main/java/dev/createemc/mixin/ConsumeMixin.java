@@ -24,7 +24,6 @@ public abstract class ConsumeMixin {
         var prices = Prices.of(inv.player);
         if (stack.getItem() instanceof TechBook book) cir.setReturnValue(TechnologyData.canLearn(prices.mask, book.tech));
         else if (prices.handlesSale(stack)) {
-            // The sale cap applies to all variants, including renamed stacks.
             cir.setReturnValue(prices.sell(stack) > 0 || (prices.stack(stack) > 0 && !inv.provider.hasKnowledge(stack)));
         }
     }

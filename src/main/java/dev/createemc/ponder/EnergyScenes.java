@@ -146,7 +146,7 @@ final class EnergyScenes {
         scene.world().showSection(util.select().position(shaft), Direction.DOWN);
         scene.world().setKineticSpeed(network, 16);
         scene.idle(10);
-        explain(scene, util, motor, "Hold right-click on the side panel or drag the sliders in the menu. Choose a direction and 1–256 RPM. An idle shaft costs nothing.");
+        explain(scene, util, motor, "Hold right-click on the side or use the menu to set 1–256 RPM in either direction. At 256 RPM, the motor matches 24 normally heated steam engines. Idling is free.");
         scene.idle(45);
         scene.world().setKineticSpeed(network, 64);
         scene.effects().rotationSpeedIndicator(shaft);
@@ -244,7 +244,7 @@ final class EnergyScenes {
         scene.idle(55);
 
         scene.effects().rotationSpeedIndicator(shaft);
-        explain(scene, util, shaft, "A higher shaft speed raises the limit by 128 SU per RPM. Unused Energy Motor capacity never counts as surplus.");
+        explain(scene, util, shaft, "At 256 RPM, one collector handles 36 normally heated steam engines. Unused Energy Motor capacity never counts as surplus.");
         scene.idle(115);
 
         scene.overlay().showControls(util.vector().topOf(collector), Pointing.DOWN, 55)

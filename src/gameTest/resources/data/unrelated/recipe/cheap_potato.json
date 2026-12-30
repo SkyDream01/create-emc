@@ -1,0 +1,5 @@
+{
+  "type": "create:pressing",
+  "ingredients": ["minecraft:dirt"],
+  "results": [{"id": "minecraft:potato"}]
+}

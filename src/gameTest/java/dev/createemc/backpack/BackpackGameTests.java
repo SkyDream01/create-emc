@@ -301,6 +301,13 @@ public final class BackpackGameTests {
         menu.transfer(p, new BackpackNetwork.Transfer(menu.session, 2, false, CURSOR, false, menu.getCarried().copy()));
         t.assertTrue(menu.getCarried().isEmpty() && wallet.getEmc().intValueExact() == 16
                 && wallet.hasKnowledge(new ItemStack(Items.DIRT)), "Deposit and learn");
+        TechnologyData.get(t.getLevel()).unlock(p.getUUID(), Tech.ALL);
+        var slab = new ItemStack(Items.BLACKSTONE_SLAB, 4);
+        t.assertValueEqual(Prices.of(p).stack(slab), 0L, "Sub-unit purchase is unavailable");
+        menu.getSlot(PLAYER).set(slab);
+        menu.clicked(PLAYER, 0, ContainerInput.QUICK_MOVE, p);
+        t.assertTrue(!menu.getSlot(PLAYER).hasItem() && wallet.getEmc().intValueExact() == 24,
+                "Backpack pays native 2 EMC per slab independently of the purchase quote");
         t.succeed();
     }
 

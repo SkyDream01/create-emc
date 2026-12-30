@@ -426,7 +426,7 @@ public final class EnergyGameTests {
         test.succeed();
     }
 
-    public static void recyclingCannotProfitFromDiscountedLavaBuckets(GameTestHelper test) {
+    public static void lavaResaleIgnoresBucketDiscounts(GameTestHelper test) {
         test.setBlock(POS, CreateEmc.TANK.get());
         var tank = test.getBlockEntity(POS, TankEntity.class);
         var level = test.getLevel();
@@ -446,8 +446,8 @@ public final class EnergyGameTests {
                 test.assertValueEqual(tank.fill(lava, SIMULATE), 250, "Pipe simulation");
                 test.assertValueEqual(tank.fill(lava, EXECUTE), 250, "Pipe transfer");
             }
-            test.assertTrue(tank.store().starBalance() > 0 && tank.store().starBalance() <= net * UNIT,
-                    "Account for the returned empty bucket and batch rounding");
+            test.assertValueEqual(tank.store().starBalance(), Rules.fluidPrice(Fluids.LAVA) * UNIT,
+                    "Bucket purchase discounts do not reduce lava resale");
         } finally {
             server.setSingleplayerProfile(previous);
         }
@@ -737,7 +737,7 @@ public final class EnergyGameTests {
         float forward = motor.getGeneratedSpeed();
         test.assertTrue(menu.clickMenuButton(player, 512) && motor.rpm() == -256, "Reverse at full speed");
         motor.tick();
-        test.assertTrue(motor.getGeneratedSpeed() == -forward && motor.rating() == 96 * UNIT,
+        test.assertTrue(motor.getGeneratedSpeed() == -forward && motor.rating() * 20 == 11_520 * UNIT,
                 "Direction must not change rated capacity");
         test.assertTrue(!menu.clickMenuButton(player, 513) && !menu.clickMenuButton(player, 0), "Invalid speed");
         var registries = test.getLevel().registryAccess();
@@ -819,6 +819,33 @@ public final class EnergyGameTests {
         NetworkSettlement.settle(net);
         test.assertTrue(collector.store().starBalance() == 24 * UNIT && motor.work == 0,
                 "16384 SU from an external source returns 24 EMC");
+
+        // Simulate fully supplied, normally heated steam engines with no other loads.
+        collector.setSpeed(-256);
+        for (int engines : new int[]{18, 36, 37}) {
+            install(collector.store(), 0);
+            net.sources.put(source, engines * 16_384 / Math.abs(source.getGeneratedSpeed()));
+            for (int tick = 0; tick < 20; tick++) NetworkSettlement.settle(net);
+            int collected = Math.min(engines, 36);
+            test.assertTrue(net.getActualStressOf(collector) == collected * 16_384
+                    && collector.store().starBalance() == collected * 480 * UNIT,
+                    "Full speed collector with " + engines + " steam engines");
+        }
+
+        net.sources.remove(source);
+        motor.speedSetting.setValue(256);
+        install(motor.store(), 11_520 * UNIT);
+        motor.tick();
+        float fullLoad = motor.calculateAddedStressCapacity() * 256;
+        test.assertTrue(fullLoad == 24 * 16_384, "Full speed motor matches 24 steam engines");
+        net.members.put(source, fullLoad + 1);
+        NetworkSettlement.settle(net);
+        test.assertTrue(motor.store().status == Status.OVERLOAD && motor.store().starBalance() == 11_520 * UNIT,
+                "One SU beyond capacity overloads the motor without charging");
+        net.members.put(source, fullLoad);
+        for (int tick = 0; tick < 20; tick++) NetworkSettlement.settle(net);
+        test.assertTrue(motor.store().starBalance() == 0 && collector.store().starBalance() == 17_280 * UNIT,
+                "Full load costs 11520 EMC per second with no motor harvesting");
         test.succeed();
     }
 
@@ -827,8 +854,8 @@ public final class EnergyGameTests {
         var b = rotary(test, POS.east(), true, 48);
         var c = rotary(test, POS.above(), false, 64);
         var d = rotary(test, POS.east().above(), false, 128);
-        test.assertTrue(c.rating() == 12 * UNIT && d.rating() == 24 * UNIT,
-                "64/128 RPM collectors cap at 8192/16384 SU");
+        test.assertTrue(c.rating() == 216 * UNIT && d.rating() == 432 * UNIT,
+                "64/128 RPM collectors match 9/18 steam engines");
         test.setBlock(POS.west(), AllBlocks.CREATIVE_MOTOR.get());
         KineticBlockEntity source = test.getBlockEntity(POS.west(), KineticBlockEntity.class);
         source.initialize();
@@ -848,7 +875,7 @@ public final class EnergyGameTests {
         net.members.put(source, 12288f);
         NetworkSettlement.settle(net);
         test.assertTrue(a.work == 3 * UNIT / 2 && b.work == 9 * UNIT / 2 && c.work + d.work == 0, "1:3 shortfall");
-        net.members.put(source, 30000f);
+        net.members.put(source, 106_497f);
         NetworkSettlement.settle(net);
         test.assertTrue(a.store().status == Status.OVERLOAD && a.store().starBalance() == 64 * UNIT - 3 * UNIT / 2
                 && b.store().starBalance() == 64 * UNIT - 9 * UNIT / 2, "No charge on overload");

@@ -22,7 +22,16 @@ public final class RotaryEntity extends GeneratingKineticBlockEntity implements 
     private static final int DEFAULT_RPM = 64;
     // Keep balances in EnergyStore units. 2,048 SU for one tick converts to 3 EMC.
     static final long UNITS_PER_SU = 3 * UNIT / 2048;
-    static int suPerRpm(boolean motor) { return motor ? 256 : 128; }
+
+    private static final int MAX_RPM = 256;
+    static final int TICKS_PER_SECOND = 20;
+    // One fully supplied steam engine at normal heat with Create's default settings.
+    private static final int STEAM_ENGINE_SU = 16_384;
+
+    static double capacitySu(boolean motor, double rpm) {
+        int engines = motor ? 24 : 36;
+        return engines * STEAM_ENGINE_SU * Math.min(Math.abs(rpm), MAX_RPM) / MAX_RPM;
+    }
 
     final boolean motor;
     private final EnergyStore energy = new EnergyStore(this, 1);
@@ -51,7 +60,7 @@ public final class RotaryEntity extends GeneratingKineticBlockEntity implements 
                 return held.is(Tags.Items.TOOLS_WRENCH) || super.bypassesInput(held);
             }
         };
-        speedSetting.between(-256, 256);
+        speedSetting.between(-MAX_RPM, MAX_RPM);
         speedSetting.value = DEFAULT_RPM;
         behaviours.add(speedSetting);
     }
@@ -69,8 +78,7 @@ public final class RotaryEntity extends GeneratingKineticBlockEntity implements 
     @Override public float getGeneratedSpeed() { return generated; }
 
     long rating() {
-        double speed = motor ? generated : getTheoreticalSpeed();
-        return Math.round(Math.abs(speed) * suPerRpm(motor) * UNITS_PER_SU);
+        return Math.round(capacitySu(motor, motor ? generated : getTheoreticalSpeed()) * UNITS_PER_SU);
     }
 
     float capacityFor(long available) {
@@ -127,8 +135,8 @@ public final class RotaryEntity extends GeneratingKineticBlockEntity implements 
             int setting = speedSetting.value;
             if (!tag.contains("ScrollValue") && tag.contains("RPM"))
                 setting = (int) convertToDirection(tag.getIntOr("RPM", DEFAULT_RPM), getBlockState().getValue(DeviceBlock.FACING));
-            speedSetting.value = setting == 0 ? DEFAULT_RPM : Math.clamp(setting, -256, 256);
-            generated = Math.clamp(tag.getIntOr("Generated", 0), -256, 256);
+            speedSetting.value = setting == 0 ? DEFAULT_RPM : Math.clamp(setting, -MAX_RPM, MAX_RPM);
+            generated = Math.clamp(tag.getIntOr("Generated", 0), -MAX_RPM, MAX_RPM);
         }
     }
 }
