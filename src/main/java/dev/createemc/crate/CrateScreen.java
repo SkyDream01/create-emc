@@ -56,10 +56,14 @@ public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
         if (stack.isEmpty() || event.getEntity() == null || !event.getEntity().level().isClientSide) return;
         var item = moze_intel.projecte.api.ItemInfo.fromStack(stack);
         var prices = Prices.client;
-        if (!prices.changed(item) || prices.value(item) == 0) return;
-        event.getToolTip().add(Component.translatable("create_emc.tech.price", Long.toString(prices.value(item)))
-                .withStyle(net.minecraft.ChatFormatting.AQUA));
-        event.getToolTip().add(Component.translatable("create_emc.tech.sell", Long.toString(prices.sell(stack)))
+        if (!prices.changed(item)) return;
+        long purchase = prices.value(item);
+        long sale = prices.sell(stack);
+        if (purchase == 0 && sale == 0) return;
+        var quote = purchase > 0 ? Component.translatable("create_emc.tech.price", Long.toString(purchase))
+                : Component.translatable("create_emc.tech.no_exchange");
+        event.getToolTip().add(quote.withStyle(net.minecraft.ChatFormatting.AQUA));
+        event.getToolTip().add(Component.translatable("create_emc.tech.sell", Long.toString(sale))
                 .withStyle(net.minecraft.ChatFormatting.GOLD));
     }
 

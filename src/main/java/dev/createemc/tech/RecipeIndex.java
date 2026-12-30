@@ -18,6 +18,8 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.*;
 import net.minecraft.world.item.crafting.*;
+import net.neoforged.fml.ModList;
+import net.neoforged.neoforgespi.language.IModInfo;
 
 final class RecipeIndex {
     final Map<ItemInfo, List<Route>> outputs = new HashMap<>();
@@ -28,6 +30,18 @@ final class RecipeIndex {
     final Map<ItemInfo, Long> minimums = new HashMap<>();
     final Map<String, Tech> types = new HashMap<>();
     final Map<String, Long> fluids = Rules.prices(Rules.fluids.get());
+
+    // Use the recipe ID, not the output item or serializer. Unrelated mods can
+    // unpack vanilla crops or register recipes using Create's own serializers.
+    private static Set<String> pricingNamespaces() {
+        Set<String> ids = new HashSet<>(Set.of("minecraft", "create"));
+        for (var mod : ModList.get().getMods()) {
+            if (mod.getDependencies().stream().anyMatch(dep ->
+                    dep.getType() == IModInfo.DependencyType.REQUIRED && dep.getModId().equals("create")))
+                ids.add(mod.getModId());
+        }
+        return ids;
+    }
 
     RecipeIndex(ServerLevel level) {
         for (Tech tech : Tech.values()) {
@@ -50,9 +64,12 @@ final class RecipeIndex {
             bases.remove(metal.nugget());
             bases.remove(metal.block());
         }
+        var namespaces = pricingNamespaces();
+        Map<ItemInfo, List<Route>> pricedOutputs = new HashMap<>();
         var holders = level.getRecipeManager().getRecipes().stream().sorted(Comparator.comparing(RecipeHolder::id)).toList();
         for (var holder : holders) {
-            if (holder.value() instanceof SequencedAssemblyRecipe seq && !seq.getTransitionalItem().isEmpty())
+            if (namespaces.contains(holder.id().getNamespace())
+                    && holder.value() instanceof SequencedAssemblyRecipe seq && !seq.getTransitionalItem().isEmpty())
                 forbidden.add(ItemInfo.fromStack(seq.getTransitionalItem()));
         }
         for (var holder : holders) {
@@ -64,9 +81,12 @@ final class RecipeIndex {
                 // Physical crafter only. Keep the recipe for personal valuation, never for planning.
                 if (!(route.output().getItem().value() instanceof dev.createemc.backpack.EnergyBackpack))
                     outputs.computeIfAbsent(route.output(), k -> new ArrayList<>()).add(route);
+                // Keep automation available independently of personal price discovery.
+                if (!namespaces.contains(holder.id().getNamespace())) continue;
                 // Keep both crafting directions, but price these metals from ingots outward.
                 if (metals.stream().anyMatch(metal -> metal.excludesFromPricing(route))) continue;
                 pricingRoutes.add(route);
+                pricedOutputs.computeIfAbsent(route.output(), k -> new ArrayList<>()).add(route);
                 for (Input input : route.inputs()) for (ItemInfo choice : input.choices()) {
                     depend(choice, route);
                     if (input.container()) {
@@ -82,8 +102,8 @@ final class RecipeIndex {
                 LogUtils.getLogger().warn("Skipping recipe {}: {}", holder.id(), ex.toString());
             }
         }
-        protectConversions();
-        protectReversibleBatches();
+        protectConversions(pricedOutputs);
+        protectReversibleBatches(pricedOutputs);
         if (Rules.debug.get()) LogUtils.getLogger().info("Indexed {} EMC routes", pricingRoutes.size());
     }
 
@@ -111,19 +131,19 @@ final class RecipeIndex {
 
     // A discounted nugget can be packed and then converted with the Philosopher's Stone.
     // Derive the smallest safe whole-EMC quote from the actual reversible recipes.
-    private void protectConversions() {
+    private void protectConversions(Map<ItemInfo, List<Route>> pricedOutputs) {
         for (Item base : List.of(Items.IRON_INGOT, Items.GOLD_INGOT, Items.COPPER_INGOT,
                 Items.NETHERITE_INGOT, Items.DIAMOND, Items.EMERALD)) {
             var parent = ItemInfo.fromItem(base);
             long value = Knowledge.value(parent);
             if (value <= 0) continue;
             minimums.put(parent, value);
-            for (Route pack : outputs.getOrDefault(parent, List.of())) {
+            for (Route pack : pricedOutputs.getOrDefault(parent, List.of())) {
                 int size = pack.inputs().size();
                 if (pack.grid() == null || pack.count() != 1 || size < 2) continue;
                 for (var part : pack.inputs().getFirst().choices()) {
                     if (pack.inputs().stream().anyMatch(input -> !input.choices().contains(part))) continue;
-                    boolean reversible = outputs.getOrDefault(part, List.of()).stream().anyMatch(reverse ->
+                    boolean reversible = pricedOutputs.getOrDefault(part, List.of()).stream().anyMatch(reverse ->
                             reverse.grid() != null && reverse.count() == size && reverse.inputs().size() == 1
                                     && reverse.inputs().getFirst().choices().contains(parent));
                     if (reversible) minimums.merge(part, Math.ceilDiv(value, size), Math::max);
@@ -134,7 +154,7 @@ final class RecipeIndex {
 
     // Rounding 6 dirt -> 4 stairs down to 1 EMC per stair makes the reverse
     // 2 stairs -> 3 dirt worth less than 1 EMC per dirt. Protect both ends.
-    private void protectReversibleBatches() {
+    private void protectReversibleBatches(Map<ItemInfo, List<Route>> pricedOutputs) {
         for (Route unpack : pricingRoutes) {
             int parts = unpack.inputs().size();
             int blocks = unpack.count();
@@ -146,7 +166,7 @@ final class RecipeIndex {
             var part = choices.getFirst();
             // Only raise the buy price when ProjectE already caps resale at the rounded-down value.
             if (Knowledge.value(part) != blocks / parts) continue;
-            boolean reversible = outputs.getOrDefault(part, List.of()).stream().anyMatch(pack ->
+            boolean reversible = pricedOutputs.getOrDefault(part, List.of()).stream().anyMatch(pack ->
                     pack.grid() != null && (long) pack.inputs().size() * parts == (long) pack.count() * blocks
                             && pack.inputs().stream().allMatch(i -> i.choices().contains(base)));
             if (reversible) {
