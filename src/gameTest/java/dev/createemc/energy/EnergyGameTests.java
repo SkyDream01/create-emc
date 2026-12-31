@@ -134,18 +134,42 @@ public final class EnergyGameTests {
     }
 
     @GameTest(template = "crate_test")
+    public static void deviceDrops(GameTestHelper test) {
+        test.setBlock(POS, CreateEmc.TANK.get());
+        TankEntity tank = test.getBlockEntity(POS);
+        install(tank.store(), UNIT);
+        tank.store().slots.setItem(1, new ItemStack(Items.WATER_BUCKET));
+        test.destroyBlock(POS);
+        test.assertItemEntityCountIs(Items.WATER_BUCKET, POS, 2, 1);
+        test.assertItemEntityCountIs(PEItems.KLEIN_STAR_EIN.get(), POS, 2, 1);
+        test.setBlock(POS, CreateEmc.MOTOR.get());
+        RotaryEntity motor = test.getBlockEntity(POS);
+        install(motor.store(), UNIT);
+        test.destroyBlock(POS);
+        test.assertItemEntityCountIs(PEItems.KLEIN_STAR_EIN.get(), POS, 2, 2);
+        test.succeed();
+    }
+
+    @GameTest(template = "crate_test")
     public static void ponderStructures(GameTestHelper test) throws java.io.IOException {
         var registry = net.minecraft.core.registries.BuiltInRegistries.BLOCK;
-        for (var block : java.util.List.of(CreateEmc.TANK, CreateEmc.MOTOR, CreateEmc.COLLECTOR, CreateEmc.HEATER)) {
-            String path = "/assets/create_emc/ponder/" + block.getId().getPath() + ".nbt";
+        var scenes = java.util.Map.of(
+                "energy_fluid_tank", java.util.List.of(CreateEmc.TANK),
+                "energy_heater", java.util.List.of(CreateEmc.HEATER),
+                "energy_motor", java.util.List.of(CreateEmc.MOTOR),
+                "stress_energy_collector", java.util.List.of(CreateEmc.COLLECTOR),
+                "stress_buffer", java.util.List.of(CreateEmc.MOTOR, CreateEmc.COLLECTOR));
+        for (var scene : scenes.entrySet()) {
+            String path = "/assets/create_emc/ponder/" + scene.getKey() + ".nbt";
             try (var stream = CreateEmc.class.getResourceAsStream(path)) {
                 test.assertTrue(stream != null, "Missing Ponder template " + path);
                 var tag = net.minecraft.nbt.NbtIo.readCompressed(stream, net.minecraft.nbt.NbtAccounter.unlimitedHeap());
                 var template = new net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate();
                 template.load(registry.asLookup(), tag);
                 var settings = new net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings();
-                test.assertTrue(template.filterBlocks(BlockPos.ZERO, settings, block.get()).size() == 1,
-                        "Expected one featured device in " + path);
+                for (var block : scene.getValue())
+                    test.assertTrue(template.filterBlocks(BlockPos.ZERO, settings, block.get()).size() == 1,
+                            "Expected one " + block.getId() + " in " + path);
                 test.assertTrue(template.filterBlocks(BlockPos.ZERO, settings, net.minecraft.world.level.block.Blocks.AIR).isEmpty(),
                         "Missing block in " + path);
             }

@@ -153,9 +153,9 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
 
     public static void tick(Level level, BlockPos pos, BlockState state, CrateEntity crate) {
         if (!crate.running || level.getGameTime() % 10 != 0 || crate.target().isEmpty() || !crate.hasModule()) return;
-        State plan = crate.planner().craftOnce(crate.snapshot(), crate.target());
-        if (plan == null) crate.status = 1;
-        else if (!crate.canFit(plan)) crate.status = 2;
+        var planner = crate.planner();
+        State plan = planner.craftOnce(crate.snapshot(), crate.target(), false, crate::canFit);
+        if (plan == null) crate.status = planner.noSpace() ? 2 : 1;
         else if (crate.commit(plan)) crate.status = 0;
     }
 
@@ -168,7 +168,8 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
     }
 
     State previewCraft(ItemStack item) {
-        return new CraftingPlanner((ServerLevel) level, prices(), learning(), true, BigInteger.ZERO).previewCraft(snapshot(), item);
+        return new CraftingPlanner((ServerLevel) level, prices(), learning(), true, BigInteger.ZERO)
+                .craftOnce(snapshot(), item, true, plan -> !hasModule() || canFit(plan));
     }
 
     public Predicate<ItemInfo> learning() { return Knowledge.learned((ServerLevel) level, owner); }
@@ -177,7 +178,9 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
 
     public boolean commit(State plan) {
         List<ItemStack> inventory = pack(plan);
-        if (inventory == null || !plan.missing().isEmpty() || plan.cost().bitLength() > 63 || !pay(plan.cost().longValueExact())) return false;
+        if (inventory == null || !plan.missing().isEmpty() || !plan.blocked().isEmpty()
+                || !plan.authorized(prices(), learning()) || plan.cost().bitLength() > 63
+                || !pay(plan.cost().longValueExact())) return false;
         writeStorage(inventory);
         balances.clear();
         balances.putAll(plan.balances());

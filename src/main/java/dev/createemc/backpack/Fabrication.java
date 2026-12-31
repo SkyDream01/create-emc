@@ -110,14 +110,14 @@ final class Fabrication {
     }
 
     State preview(ItemInfo target, long count) {
-        var plan = planner.supply(state, target, count, false);
-        if (plan == null || plan.made().isEmpty() || plan.stock().isEmpty()) return plan;
-        var left = new LinkedHashMap<>(plan.stock());
-        var slots = remaining(left);
-        // The displayed total can span multiple withdrawals. Count all units of the
-        // target as extractable but require space for other recipe returns.
-        left.remove(target);
-        return packReturns(slots, left) ? plan : null;
+        return planner.supply(state, target, count, false, plan -> {
+            if (plan.made().isEmpty() || plan.stock().isEmpty()) return true;
+            var left = new LinkedHashMap<>(plan.stock());
+            var slots = remaining(left);
+            // Catalog totals span withdrawals. Returns other than the target must fit.
+            left.remove(target);
+            return packReturns(slots, left);
+        });
     }
 
     private Delivery largestDelivery(ItemInfo target, int destination, int limit) {
@@ -135,11 +135,18 @@ final class Fabrication {
         for (; count > 0; count--) {
             var delivery = stage(target, destination, count, plan);
             if (delivery != null) return delivery;
-            if (plan != null && !plan.made().isEmpty() && unit(target) > 0) {
-                // A cheaper route may require more return slots than a direct exchange.
-                var exchange = new CraftingPlanner(player.serverLevel(), prices, provider::hasKnowledge, false, balance);
-                delivery = stage(target, destination, count, exchange.supply(state, target, count, false));
-                if (delivery != null) return delivery;
+            if (plan != null && module && !prices.routes(target).isEmpty()) {
+                int requested = count;
+                // Do not spend extra ingredients just to free a slot for more of the
+                // same overflow. A different batch size or direct exchange can fit exactly.
+                long existing = state.stock().getOrDefault(target, 0L);
+                boolean overflow = plan.stock().getOrDefault(target, 0L) > existing;
+                if (!overflow || unit(target) > 0 || prices.routes(target).stream().anyMatch(r -> requested % r.count() == 0)) {
+                    var fitting = planner.supply(state, target, count, false,
+                            candidate -> (!overflow || candidate.stock().getOrDefault(target, 0L) == existing)
+                                    && stage(target, destination, requested, candidate) != null);
+                    if (fitting != null) return stage(target, destination, count, fitting);
+                }
             }
             if (count > 1) plan = planner.supply(state, target, count - 1, false);
         }
@@ -180,12 +187,13 @@ final class Fabrication {
             limit = Math.min(limit, available);
         }
         if (limit < 1) return 0;
+        planner.beginDelivery();
         Delivery best = largestDelivery(target, destination, limit);
         if (best == null) return 0;
         var plan = best.plan();
         var credits = ProcessCredits.encode(original, player.registryAccess(), plan.balances());
         // Main-thread commit. No asynchronous recipe, capability or inventory operations between check and write.
-        if (!menu.stillValid(player) || menu != player.containerMenu || !unchanged()
+        if (!menu.stillValid(player) || menu != player.containerMenu || !unchanged() || !plan.authorized(prices, provider::hasKnowledge)
                 || !ItemStack.matches(cursor, menu.getCarried())
                 || destination > 0 && destination < PLAYER && !ItemStack.matches(grid, menu.getSlot(destination).getItem())) return 0;
         for (int i = 0; i < SIZE; i++) {

@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    {
+      "item": "minecraft:spawner"
+    }
+  ],
+  "result": {
+    "id": "minecraft:structure_block"
+  }
+}

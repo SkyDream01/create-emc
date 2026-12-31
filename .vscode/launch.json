@@ -12,11 +12,11 @@
       "projectName": "create-emc",
       "mainClass": "net.neoforged.devlaunch.Main",
       "args": [
-        "@F:\\Project\\create-emc\\build\\moddev\\clientRunProgramArgs.txt"
+        "@${workspaceFolder}\\build\\moddev\\clientRunProgramArgs.txt"
       ],
       "vmArgs": [
-        "@F:\\Project\\create-emc\\build\\moddev\\clientRunVmArgs.txt",
-        "-Dfml.modFolders\u003dcreate_emc%%F:\\Project\\create-emc\\bin\\main"
+        "@${workspaceFolder}\\build\\moddev\\clientRunVmArgs.txt",
+        "-Dfml.modFolders\u003dcreate_emc%%${workspaceFolder}\\bin\\main"
       ],
       "cwd": "${workspaceFolder}\\run",
       "env": {},
@@ -34,11 +34,11 @@
       "projectName": "create-emc",
       "mainClass": "net.neoforged.devlaunch.Main",
       "args": [
-        "@F:\\Project\\create-emc\\build\\moddev\\clientTestRunProgramArgs.txt"
+        "@${workspaceFolder}\\build\\moddev\\clientTestRunProgramArgs.txt"
       ],
       "vmArgs": [
-        "@F:\\Project\\create-emc\\build\\moddev\\clientTestRunVmArgs.txt",
-        "-Dfml.modFolders\u003dcreate_emc_clienttest%%F:\\Project\\create-emc\\bin\\main;create_emc_clienttest%%F:\\Project\\create-emc\\bin\\clientTest"
+        "@${workspaceFolder}\\build\\moddev\\clientTestRunVmArgs.txt",
+        "-Dfml.modFolders\u003dcreate_emc_clienttest%%${workspaceFolder}\\bin\\main;create_emc_clienttest%%${workspaceFolder}\\bin\\clientTest"
       ],
       "cwd": "${workspaceFolder}\\build\\client-test",
       "env": {},
@@ -56,11 +56,11 @@
       "projectName": "create-emc",
       "mainClass": "net.neoforged.devlaunch.Main",
       "args": [
-        "@F:\\Project\\create-emc\\build\\moddev\\gameTestServerRunProgramArgs.txt"
+        "@${workspaceFolder}\\build\\moddev\\gameTestServerRunProgramArgs.txt"
       ],
       "vmArgs": [
-        "@F:\\Project\\create-emc\\build\\moddev\\gameTestServerRunVmArgs.txt",
-        "-Dfml.modFolders\u003dcreate_emc_gametest%%F:\\Project\\create-emc\\bin\\main;create_emc_gametest%%F:\\Project\\create-emc\\bin\\gameTest"
+        "@${workspaceFolder}\\build\\moddev\\gameTestServerRunVmArgs.txt",
+        "-Dfml.modFolders\u003dcreate_emc_gametest%%${workspaceFolder}\\bin\\main;create_emc_gametest%%${workspaceFolder}\\bin\\gameTest"
       ],
       "cwd": "${workspaceFolder}\\run\\gametest",
       "env": {},
@@ -78,11 +78,11 @@
       "projectName": "create-emc",
       "mainClass": "net.neoforged.devlaunch.Main",
       "args": [
-        "@F:\\Project\\create-emc\\build\\moddev\\serverRunProgramArgs.txt"
+        "@${workspaceFolder}\\build\\moddev\\serverRunProgramArgs.txt"
       ],
       "vmArgs": [
-        "@F:\\Project\\create-emc\\build\\moddev\\serverRunVmArgs.txt",
-        "-Dfml.modFolders\u003dcreate_emc%%F:\\Project\\create-emc\\bin\\main"
+        "@${workspaceFolder}\\build\\moddev\\serverRunVmArgs.txt",
+        "-Dfml.modFolders\u003dcreate_emc%%${workspaceFolder}\\bin\\main"
       ],
       "cwd": "${workspaceFolder}\\run",
       "env": {},

@@ -132,6 +132,12 @@ public final class CrateMenu extends AbstractContainerMenu {
             } else {
                 var details = new java.util.ArrayList<CraftingPreviewPayload.Material>();
                 plan.missing().forEach((ingredient, amount) -> {
+                    var blocked = plan.blocked().get(ingredient);
+                    if (blocked != null) {
+                        details.add(new CraftingPreviewPayload.Material(ingredient.createStack(), amount,
+                                Component.translatable(blocked.translation())));
+                        return;
+                    }
                     String status = crate.prices().value(ingredient) == 0 ? "no_emc"
                             : crate.prices().exchange(ingredient) == 0 ? "exact_variant" : "unlearned";
                     var locked = crate.prices().missing(ingredient);
@@ -148,7 +154,9 @@ public final class CrateMenu extends AbstractContainerMenu {
                     details.add(new CraftingPreviewPayload.Material(target, 1, Component.translatable("create_emc.tech.direct")));
                 materials = details.stream().limit(4096).toList();
                 var cost = previewText("batch_cost", plan.cost().toString());
-                if (plan.fuel().signum() > 0) cost.append("\n").append(Component.translatable("create_emc.tech.fuel", plan.fuel().toString()));
+                if (!plan.blocked().isEmpty()) cost.append("\n").append(
+                        Component.translatable(plan.blocked().values().iterator().next().translation()));
+                else if (plan.fuel().signum() > 0) cost.append("\n").append(Component.translatable("create_emc.tech.fuel", plan.fuel().toString()));
                 else if (plan.missing().isEmpty()) cost.append("\n").append(previewText("materials_ready"));
                 summary = cost;
             }
