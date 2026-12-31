@@ -11,6 +11,12 @@
 - `build/libs/create-emc-1.1.8+mc26.3.jar` 的压缩包完整性、模组版本、Minecraft 版本、依赖及关键类均已核对。测试类、测试配方和测试标签未打包。
 - 本次产物的 SHA-256 为 `aa7b043e2722f933b4ea5f5f6e25e499bfd55f81e248634c58b78622c7dcffbc`。
 
+## 双版本同步复测
+
+在 Minecraft 26.3 工作区用 JDK 25 执行 `.\gradlew.bat --offline jar --rerun build clientTestClasses runGameTestServer -PgameTestDir=build/sync118-gametest`。重新打包后的 SHA-256 与上方记录相同。`build/sync118-gametest/create-emc-gametest-report.xml` 中的 115 项测试全部通过。客户端测试代码已编译，未启动图形客户端。
+
+本次将两个分支的 VS Code 启动路径改为相对当前工作区解析，并补充规划器类文件和三条异常提示的打包检查。核对两个版本的 JAR 时，按各自的物品标识和配方格式比对了 19 个生存配方。两边的图案、原料、所需储能和产物一致。
+
 ## 本次新增的 12 项测试
 
 | 场景 | 核对内容 |

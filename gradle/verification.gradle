@@ -27,9 +27,10 @@ tasks.register('verifyModJar') {
             if (!read('META-INF/neoforge.mods.toml').contains('version="' + modVersion + '"'))
                 throw new GradleException('Incorrect release version in neoforge.mods.toml')
             ['assets/create_emc/ponder/energy_backpack.nbt', 'assets/create_emc/textures/item/backpack.png',
-             'dev/createemc/backpack/BackpackMenu.class', 'dev/createemc/backpack/BackpackScreen.class'].each { path ->
+             'dev/createemc/backpack/BackpackMenu.class', 'dev/createemc/backpack/BackpackScreen.class',
+             'dev/createemc/crafting/CraftingPlanner.class', 'dev/createemc/crafting/RecipeLayout.class'].each { path ->
                 if (!paths.contains(path) || jar.getEntry(path).size <= 0)
-                    throw new GradleException("Missing or empty backpack resource: $path")
+                    throw new GradleException("Missing or empty JAR entry: $path")
             }
             def json = [:]
             paths.findAll { it.endsWith('.json') || it.endsWith('.mcmeta') }.each { path ->
@@ -39,6 +40,10 @@ tasks.register('verifyModJar') {
             def zh = json['assets/create_emc/lang/zh_cn.json']
             if (!en || !zh || en.keySet() != zh.keySet())
                 throw new GradleException('English and Chinese translation keys must match')
+            ['cycle', 'limit', 'space'].each { reason ->
+                if (!en.containsKey("create_emc.planner.$reason".toString()))
+                    throw new GradleException("Missing planner translation for $reason")
+            }
             en.each { key, value ->
                 if (!value.trim() || !zh[key].trim() || value.count('%s') != zh[key].count('%s'))
                     throw new GradleException("Empty translation or inconsistent placeholders: $key")

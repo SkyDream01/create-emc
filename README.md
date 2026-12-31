@@ -232,9 +232,11 @@ Create: EMC 将机械动力（Create: Adapted Unofficial Port）与等价交换�
 
 GameTest 默认使用 `run/26.3/gametest`。可添加 `-PgameTestDir=build/qa-gametest` 指定测试目录，避免指向游玩存档。测试配方仅在 GameTest 服务器中加载。普通 `test` 任务不会执行 GameTest。
 
+VS Code 的启动配置从当前工作区读取参数和编译产物。首次使用时先通过 Gradle 导入项目，生成运行参数文件。
+
 要检查能量背包的实际交互，可在 `fullTest` 或 `runClientTest` 后加 `-PbackpackClientTest=true`。客户端会在测试目录中新建超平坦世界，验证穿戴、存取、充能、转化、自动制造预览和 Ponder 教程。截图保存在 `build/client-test`。
 
-构建产物为 `build/libs/create-emc-1.1.8+mc26.3.jar`。本版验证范围和限制见[1.1.8 回归记录](docs/test-report-1.1.8.md)。
+构建产物为 `build/libs/create-emc-1.1.8+mc26.3.jar`。本版验证范围和限制见 [1.1.8 回归记录](docs/test-report-1.1.8.md)。
 
 ## 许可证
 

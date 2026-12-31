@@ -12,11 +12,11 @@
       "projectName": "create-emc",
       "mainClass": "net.neoforged.devlaunch.Main",
       "args": [
-        "@C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\build\\moddev\\clientRunProgramArgs.txt"
+        "@${workspaceFolder}\\build\\moddev\\clientRunProgramArgs.txt"
       ],
       "vmArgs": [
-        "@C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\build\\moddev\\clientRunVmArgs.txt",
-        "-Dfml.modFolders\u003dcreate_emc%%C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\bin\\main"
+        "@${workspaceFolder}\\build\\moddev\\clientRunVmArgs.txt",
+        "-Dfml.modFolders\u003dcreate_emc%%${workspaceFolder}\\bin\\main"
       ],
       "cwd": "${workspaceFolder}\\run\\26.3\\client",
       "env": {},
@@ -34,11 +34,11 @@
       "projectName": "create-emc",
       "mainClass": "net.neoforged.devlaunch.Main",
       "args": [
-        "@C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\build\\moddev\\clientTestRunProgramArgs.txt"
+        "@${workspaceFolder}\\build\\moddev\\clientTestRunProgramArgs.txt"
       ],
       "vmArgs": [
-        "@C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\build\\moddev\\clientTestRunVmArgs.txt",
-        "-Dfml.modFolders\u003dcreate_emc_clienttest%%C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\bin\\main;create_emc_clienttest%%C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\bin\\clientTest"
+        "@${workspaceFolder}\\build\\moddev\\clientTestRunVmArgs.txt",
+        "-Dfml.modFolders\u003dcreate_emc_clienttest%%${workspaceFolder}\\bin\\main;create_emc_clienttest%%${workspaceFolder}\\bin\\clientTest"
       ],
       "cwd": "${workspaceFolder}\\build\\client-test",
       "env": {},
@@ -56,11 +56,11 @@
       "projectName": "create-emc",
       "mainClass": "net.neoforged.devlaunch.Main",
       "args": [
-        "@C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\build\\moddev\\gameTestServerRunProgramArgs.txt"
+        "@${workspaceFolder}\\build\\moddev\\gameTestServerRunProgramArgs.txt"
       ],
       "vmArgs": [
-        "@C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\build\\moddev\\gameTestServerRunVmArgs.txt",
-        "-Dfml.modFolders\u003dcreate_emc_gametest%%C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\bin\\main;create_emc_gametest%%C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\bin\\gameTest"
+        "@${workspaceFolder}\\build\\moddev\\gameTestServerRunVmArgs.txt",
+        "-Dfml.modFolders\u003dcreate_emc_gametest%%${workspaceFolder}\\bin\\main;create_emc_gametest%%${workspaceFolder}\\bin\\gameTest"
       ],
       "cwd": "${workspaceFolder}\\run\\26.3\\gametest",
       "env": {},
@@ -78,11 +78,11 @@
       "projectName": "create-emc",
       "mainClass": "net.neoforged.devlaunch.Main",
       "args": [
-        "@C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\build\\moddev\\serverRunProgramArgs.txt"
+        "@${workspaceFolder}\\build\\moddev\\serverRunProgramArgs.txt"
       ],
       "vmArgs": [
-        "@C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\build\\moddev\\serverRunVmArgs.txt",
-        "-Dfml.modFolders\u003dcreate_emc%%C:\\Users\\Tensin\\.codex\\worktrees\\emc-refresh-263\\create-emc\\bin\\main"
+        "@${workspaceFolder}\\build\\moddev\\serverRunVmArgs.txt",
+        "-Dfml.modFolders\u003dcreate_emc%%${workspaceFolder}\\bin\\main"
       ],
       "cwd": "${workspaceFolder}\\run\\26.3\\server",
       "env": {},
