@@ -29,6 +29,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.material.Fluids;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.fluids.FluidStack;
@@ -383,6 +384,27 @@ public final class EnergyGameTests {
     private static void install(EnergyStore energy, long amount) {
         energy.slots.setItem(0, PEItems.KLEIN_STAR_EIN.asStack());
         energy.change(amount);
+    }
+
+    @GameTest(template = "crate_test")
+    public static void rotaryDevicesOnlyHideFacesAgainstTheirBackPlate(GameTestHelper test) {
+        var level = test.getLevel();
+        var pos = test.absolutePos(POS);
+        var stone = Blocks.STONE.defaultBlockState();
+        for (var block : java.util.List.of(CreateEmc.MOTOR.get(), CreateEmc.COLLECTOR.get())) {
+            for (var facing : Direction.values()) {
+                var state = block.defaultBlockState().setValue(DeviceBlock.FACING, facing);
+                test.setBlock(POS, state);
+                var collision = state.getCollisionShape(level, pos);
+                for (var side : Direction.values()) {
+                    boolean back = side == facing.getOpposite();
+                    boolean hidden = !Block.shouldRenderFace(stone, level, pos.relative(side), side.getOpposite(), pos);
+                    test.assertTrue(hidden == back, state + " adjacent stone face culling on " + side);
+                    test.assertTrue(Block.isFaceFull(collision, side) == back, state + " collision on " + side);
+                }
+            }
+        }
+        test.succeed();
     }
 
     @GameTest(template = "crate_test")
