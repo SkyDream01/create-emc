@@ -159,6 +159,7 @@ public final class CrateGameTests {
             Map.entry("zinc_and_brass_follow_ingot_prices", CrateGameTests::zincAndBrassFollowIngotPrices),
             Map.entry("device_drops", EnergyGameTests::deviceDrops),
             Map.entry("ponder_structures", EnergyGameTests::ponderStructures),
+            Map.entry("rotary_devices_only_hide_faces_against_their_back_plate", EnergyGameTests::rotaryDevicesOnlyHideFacesAgainstTheirBackPlate),
             Map.entry("wrench_rotary_devices", EnergyGameTests::wrenchRotaryDevices),
             Map.entry("tank_settlement", EnergyGameTests::tankSettlement),
             Map.entry("flip_live_motor", EnergyGameTests::flipLiveMotor),

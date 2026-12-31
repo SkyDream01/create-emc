@@ -32,6 +32,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.neoforged.neoforge.capabilities.Capabilities;
@@ -391,6 +392,23 @@ public final class EnergyGameTests {
     private static void install(EnergyStore energy, long amount) {
         energy.slots.setItem(0, PEItems.KLEIN_STAR_EIN.asStack());
         energy.change(amount);
+    }
+
+    public static void rotaryDevicesOnlyHideFacesAgainstTheirBackPlate(GameTestHelper test) {
+        var stone = Blocks.STONE.defaultBlockState();
+        for (var block : java.util.List.of(CreateEmc.MOTOR.get(), CreateEmc.COLLECTOR.get())) {
+            for (var facing : Direction.values()) {
+                var state = block.defaultBlockState().setValue(DeviceBlock.FACING, facing);
+                var collision = state.getCollisionShape(test.getLevel(), test.absolutePos(POS));
+                for (var side : Direction.values()) {
+                    boolean back = side == facing.getOpposite();
+                    boolean hidden = !Block.shouldRenderFace(stone, state, side.getOpposite());
+                    test.assertTrue(hidden == back, state + " adjacent stone face culling on " + side);
+                    test.assertTrue(Block.isFaceFull(collision, side) == back, state + " collision on " + side);
+                }
+            }
+        }
+        test.succeed();
     }
 
     public static void wrenchRotaryDevices(GameTestHelper test) {

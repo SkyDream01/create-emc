@@ -28,13 +28,14 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.neoforge.common.Tags;
 
 public final class DeviceBlock extends DirectionalKineticBlock implements EntityBlock {
+    // VoxelShaper pitches before yawing. Start shaft-up so vertical facings keep the back plate opposite the shaft.
     private static final VoxelShaper ROTARY = VoxelShaper.forDirectional(Shapes.or(
-            box(0, 0, 4, 16, 16, 16), box(2, 2, 3, 14, 14, 4),
-            box(4, 4, 2, 12, 12, 3), box(6, 6, 0, 10, 10, 2)), Direction.NORTH);
+            box(0, 0, 0, 16, 12, 16), box(2, 12, 2, 14, 13, 14),
+            box(4, 13, 4, 12, 14, 12), box(6, 14, 6, 10, 16, 10)), Direction.UP);
     // Only the two end plates span the casing. Keep neighbouring faces visible behind
     // the inset gauges, cooling fins and rotating half shaft.
     private static final VoxelShaper ROTARY_OCCLUSION = VoxelShaper.forDirectional(Shapes.or(
-            box(0, 0, 4, 16, 16, 6), box(1, 1, 6, 15, 15, 14), box(0, 0, 14, 16, 16, 16)), Direction.NORTH);
+            box(0, 0, 0, 16, 2, 16), box(1, 2, 1, 15, 10, 15), box(0, 10, 0, 16, 12, 16)), Direction.UP);
     private final boolean tank;
 
     @Override protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
