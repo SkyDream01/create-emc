@@ -126,6 +126,9 @@ public final class CreateEmcPonder implements PonderPlugin {
         scene.overlay().showControls(top, Pointing.DOWN, 80).withItem(PEItems.KLEIN_STAR_EIN.asStack());
         scene.overlay().showText(135).attachKeyFrame().pointAt(top).placeNearTarget().text("Place a Klein Star beside the EMC balance to charge it. Recycling returns its base value and stored EMC.");
         scene.idle(145);
+        scene.overlay().showControls(top, Pointing.DOWN, 80).withItem(Items.OAK_PLANKS.getDefaultInstance());
+        scene.overlay().showText(155).attachKeyFrame().pointAt(top).placeNearTarget().text("Open Build while wearing the pack. Choose hotbar slots and start refills. Placing the last block or picking a missing block uses stock first, then your allowed EMC budget.");
+        scene.idle(165);
         scene.markAsFinished();
     }
 

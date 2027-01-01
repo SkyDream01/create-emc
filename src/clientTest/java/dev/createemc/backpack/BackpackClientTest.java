@@ -45,7 +45,8 @@ import net.neoforged.neoforge.client.gui.LoadingErrorScreen;
 public final class BackpackClientTest {
     private static int stage;
     private static int exchange;
-    private static int crateStep;
+    private static int crateStep, buildStep;
+    private static volatile net.minecraft.core.BlockPos pickPos;
     private static volatile net.minecraft.core.BlockPos cratePos;
     private static int lastExchange = -1;
     private static final AtomicInteger captures = new AtomicInteger();
@@ -94,7 +95,7 @@ public final class BackpackClientTest {
                     menu.cargo.getItem(0), menu.getCarried(), menu.sequence);
         }
         if (stage >= 2 && System.currentTimeMillis() > next + 30000)
-            throw new AssertionError("Stalled at stage " + stage + " exchange step " + exchange + " crate step " + crateStep);
+            throw new AssertionError("Stalled at stage " + stage + " exchange step " + exchange + " crate step " + crateStep + " build step " + buildStep);
         if (stage == 0 && game.gui.screen() instanceof LoadingErrorScreen warnings) {
             // Only the warnings-only screen offers this button. Never dismiss a loading failure.
             String proceed = FMLTranslations.parseMessage("fml.button.continue.launch");
@@ -220,7 +221,7 @@ public final class BackpackClientTest {
             if (exchange == 6) {
                 if (first.getItem().getCount() != 4 || menu.balance.intValueExact() != 65) return;
                 if (!menu.cargo.isEmpty() || !menu.getCarried().isEmpty()) throw new AssertionError("Right-click sale");
-                click(screen, 139, 12, MOUSE_BUTTON_LEFT);
+                click(screen, 95, 12, MOUSE_BUTTON_LEFT);
                 click(screen, first.x + 4, first.y + 4, MOUSE_BUTTON_LEFT);
                 exchange++;
                 return;
@@ -271,7 +272,7 @@ public final class BackpackClientTest {
                         || menu.offers.values().stream().noneMatch(o -> o.item().equals(dirt) && o.count().intValueExact() == 52))
                     throw new AssertionError("Charger must debit only the accepted amount and refresh counts");
                 capture(game, "backpack-charged");
-                click(screen, 139, 12, MOUSE_BUTTON_LEFT);
+                click(screen, 95, 12, MOUSE_BUTTON_LEFT);
                 click(screen, charger.x + 6, charger.y + 6, MOUSE_BUTTON_LEFT);
                 exchange++;
                 return;
@@ -323,15 +324,43 @@ public final class BackpackClientTest {
                     && o.detail().auto() && o.count().intValueExact() >= 4)) return;
             capture(game, "backpack-auto");
             advance();
-            click(screen, 139, 12, MOUSE_BUTTON_LEFT);
+            click(screen, 95, 12, MOUSE_BUTTON_LEFT);
         } else if (stage == 4 && game.gui.screen() instanceof BackpackScreen screen) {
             if (!screen.getMenu().getSlot(BackpackMenu.STORAGE).isActive()
                     || screen.hit(screen.getLeftPos() + 12, screen.getTopPos() + 48) != null)
                 throw new AssertionError("Storage tab must disable exchange targets");
             capture(game, "backpack-storage");
             advance();
-            click(screen, 50, 12, MOUSE_BUTTON_LEFT);
+            click(screen, 150, 12, MOUSE_BUTTON_LEFT);
         } else if (stage == 5 && game.gui.screen() instanceof BackpackScreen screen) {
+            if (buildStep == 0) {
+                if (!screen.getMenu().buildView || screen.getMenu().getSlot(BackpackMenu.STORAGE).isActive()
+                        || !p.getData(EnergyBackpack.BUILD).equals(Building.Settings.OFF))
+                    throw new AssertionError("Building should start disabled with no storage slots");
+                click(screen, 15, 49, MOUSE_BUTTON_LEFT);
+                click(screen, 55, 49, MOUSE_BUTTON_LEFT);
+                click(screen, 45, 69, MOUSE_BUTTON_LEFT);
+                for (var child : screen.children())
+                    if (child instanceof net.minecraft.client.gui.components.EditBox box && box.visible)
+                        box.setValue(box.getX() - screen.getLeftPos() == 9 ? "1" : "32");
+                buildStep++;
+                next = System.currentTimeMillis() + 400;
+                return;
+            }
+            if (buildStep == 1) {
+                click(screen, 50, 125, MOUSE_BUTTON_LEFT);
+                buildStep++;
+                next = System.currentTimeMillis() + 400;
+                return;
+            }
+            if (buildStep == 2) {
+                if (!p.getData(EnergyBackpack.BUILD).equals(new Building.Settings(5, 1, Building.EXCHANGE, 32))) return;
+                capture(game, "backpack-build");
+                click(screen, 50, 12, MOUSE_BUTTON_LEFT);
+                buildStep++;
+                next = System.currentTimeMillis() + 400;
+                return;
+            }
             if (screen.getMenu().getSlot(BackpackMenu.STORAGE).isActive()
                     || screen.hit(screen.getLeftPos() + 12, screen.getTopPos() + 48) == null)
                 throw new AssertionError("Exchange tab must restore virtual targets");
@@ -339,11 +368,45 @@ public final class BackpackClientTest {
             var key = game.options.keyInventory.getKey();
             screen.keyPressed(new KeyEvent(key.getValue(), 0, 0));
         } else if (stage == 6 && game.gui.screen() == null && p.containerMenu == p.inventoryMenu) {
-            advance();
             var server = game.getSingleplayerServer();
             var id = p.getUUID();
-            server.execute(() -> EnergyBackpack.equip(server.getPlayerList().getPlayer(id), -1));
+            if (buildStep == 3) {
+                server.execute(() -> {
+                    var sp = server.getPlayerList().getPlayer(id);
+                    pickPos = sp.blockPosition().west(2);
+                    sp.level().setBlockAndUpdate(pickPos, net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState());
+                });
+                buildStep++;
+                return;
+            }
+            if (buildStep == 4) {
+                if (pickPos == null || !game.level.getBlockState(pickPos).is(net.minecraft.world.level.block.Blocks.DIRT)) return;
+                p.connection.send(new net.minecraft.network.protocol.game.ServerboundPickItemFromBlockPacket(pickPos, false));
+                buildStep++;
+                return;
+            }
+            if (buildStep == 5) {
+                if (!p.getMainHandItem().is(Items.DIRT) || p.getMainHandItem().getCount() != 1) return;
+                var hit = new net.minecraft.world.phys.BlockHitResult(net.minecraft.world.phys.Vec3.atCenterOf(pickPos).add(0, .5, 0),
+                        net.minecraft.core.Direction.UP, pickPos, false);
+                game.gameMode.useItemOn(p, net.minecraft.world.InteractionHand.MAIN_HAND, hit);
+                buildStep++;
+                next = System.currentTimeMillis() + 500;
+                return;
+            }
+            if (!p.getMainHandItem().is(Items.DIRT) || p.getMainHandItem().getCount() != 1
+                    || !game.level.getBlockState(pickPos.above()).is(net.minecraft.world.level.block.Blocks.DIRT)
+                    || p.getData(EnergyBackpack.BUILD).remaining() != 32) return;
+            LogUtils.getLogger().info("Verified build settings, pick block and one-for-one refill");
+            advance();
+            server.execute(() -> {
+                var sp = server.getPlayerList().getPlayer(id);
+                var inv = sp.getInventory();
+                inv.setItem(9, inv.removeItem(0, 1));
+                EnergyBackpack.equip(sp, -1);
+            });
         } else if (stage == 7 && p.getData(EnergyBackpack.LOOK) == 0 && game.gui.screen() == null) {
+            if (!p.getData(EnergyBackpack.BUILD).equals(Building.Settings.OFF)) return;
             advance();
             KeyMapping.click(game.options.keyInventory.getKey());
         } else if (stage == 8 && game.gui.screen() instanceof InventoryScreen) {
@@ -429,7 +492,7 @@ public final class BackpackClientTest {
             advance();
             game.gameMode.useItem(p, net.minecraft.world.InteractionHand.MAIN_HAND);
         } else if (stage == 10 && game.gui.screen() instanceof BackpackScreen screen) {
-            if (!screen.getMenu().module() || screen.getMenu().cargo.countItem(Items.DIRT) != 64)
+            if (!screen.getMenu().module() || screen.getMenu().cargo.countItem(Items.DIRT) != 62 || !p.getInventory().getItem(9).is(Items.DIRT))
                 throw new AssertionError("Lost items when opening handheld bag");
             advance();
             screen.keyPressed(new KeyEvent(KEY_ESCAPE, 0, 0));
@@ -454,11 +517,11 @@ public final class BackpackClientTest {
         } else if (stage == 13 && game.gui.screen() instanceof PonderUI ui) {
             if (ui.getActiveScene().getCurrentTime() < 52) return;
             capture(game, "backpack-ponder");
-            if (ui.getActiveScene().getTotalTime() < 800) throw new AssertionError("Incomplete Ponder scene");
+            if (ui.getActiveScene().getTotalTime() < 1300) throw new AssertionError("Incomplete Ponder scene");
             advance();
-            ui.seekToTime(820);
+            ui.seekToTime(ui.getActiveScene().getTotalTime() - 90);
         } else if (stage == 14 && game.gui.screen() instanceof PonderUI ui) {
-            if (ui.getActiveScene().getCurrentTime() < 820) return;
+            if (ui.getActiveScene().getCurrentTime() < ui.getActiveScene().getTotalTime() - 90) return;
             capture(game, "backpack-lesson");
             advance();
         } else if (stage == 15 && captures.get() == 0) {

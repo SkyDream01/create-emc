@@ -44,6 +44,14 @@ public final class BackpackNetwork {
         @Override public Type<Transfer> type() { return TYPE; }
     }
 
+    record Configure(int session, int sequence, Building.Settings settings) implements CustomPacketPayload {
+        static final Type<Configure> TYPE = new Type<>(Identifier.fromNamespaceAndPath(CreateEmc.ID, "pack_build"));
+        static final StreamCodec<RegistryFriendlyByteBuf, Configure> CODEC = StreamCodec.composite(
+                ByteBufCodecs.INT, Configure::session, ByteBufCodecs.VAR_INT, Configure::sequence,
+                Building.Settings.CODEC, Configure::settings, Configure::new);
+        @Override public Type<Configure> type() { return TYPE; }
+    }
+
     record Notice(int session, int sequence, Component message) implements CustomPacketPayload {
         static final Type<Notice> TYPE = new Type<>(Identifier.fromNamespaceAndPath(CreateEmc.ID, "pack_notice"));
         static final StreamCodec<RegistryFriendlyByteBuf, Notice> CODEC = StreamCodec.composite(
@@ -108,6 +116,10 @@ public final class BackpackNetwork {
             if (msg.action == OPEN) {
                 if (!sp.isCreative()) EnergyBackpack.open(sp, EnergyBackpack.WORN);
             } else if (sp.containerMenu instanceof BackpackMenu menu) menu.action(sp, msg);
+        });
+        registrar.playToServer(Configure.TYPE, Configure.CODEC, (msg, context) -> {
+            if (context.player() instanceof ServerPlayer sp && sp.containerMenu instanceof BackpackMenu menu)
+                menu.configure(sp, msg);
         });
         registrar.playToServer(Transfer.TYPE, Transfer.CODEC, (msg, context) -> {
             if (context.player() instanceof ServerPlayer sp && sp.containerMenu instanceof BackpackMenu menu)

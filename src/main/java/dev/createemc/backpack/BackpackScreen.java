@@ -41,7 +41,10 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
     private final Map<Integer, Entry> cache = new HashMap<>();
     private final List<Offer> visible = new ArrayList<>();
     private List<Identifier> favorites = List.of();
-    private BrassButton exchangeTab, storageTab;
+    private BrassButton exchangeTab, storageTab, buildTab, sourceButton, applyButton, stopButton;
+    private final BrassButton[] hotbar = new BrassButton[9];
+    private EditBox refillCount, budget;
+    private int allowed, source;
     private BrassButton categoryButton, sortButton, modeButton, autoButton, favoriteButton, skills;
     private int category, sort, row, revision = -1, toGrid;
     private boolean showAll, draggingScroll, showSkills;
@@ -60,8 +63,10 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
 
     @Override protected void init() {
         super.init();
-        exchangeTab = button(7, 6, 86, label("exchange"), () -> showStorage(false));
-        storageTab = button(96, 6, 86, label("storage"), () -> showStorage(true));
+        boolean worn = menu.source == EnergyBackpack.WORN;
+        exchangeTab = button(7, 6, worn ? 56 : 86, label("exchange"), () -> showTab(0));
+        storageTab = button(worn ? 66 : 96, 6, worn ? 56 : 86, label("storage"), () -> showTab(1));
+        if (worn) initBuilding();
         search = addRenderableWidget(new EditBox(font, leftPos + 10, topPos + 29, 100, 10, label("search")));
         search.setBordered(false);
         search.setHint(label("search"));
@@ -83,17 +88,81 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
         favoriteButton = button(189, 163, 58, label("favorites"), () -> { category = category == 6 ? 0 : 6; refilter(); });
         autoButton = button(249, 163, 60, label("auto"), () -> { category = category == 5 ? 0 : 5; refilter(); });
         autoButton.setTooltip(Tooltip.create(label("auto_help")));
-        showStorage(menu.storageView);
+        showTab(menu.buildView ? 2 : menu.storageView ? 1 : 0);
+    }
+
+    private void initBuilding() {
+        var current = menu.owner.getData(EnergyBackpack.BUILD);
+        allowed = current.slots();
+        source = current.source();
+        buildTab = button(125, 6, 57, label("build.tab"), () -> showTab(2));
+        buildTab.setTooltip(Tooltip.create(label("build.help")));
+        for (int i = 0; i < hotbar.length; i++) {
+            int bit = 1 << i;
+            hotbar[i] = button(9 + i * 19, 42, 17, Component.literal(Integer.toString(i + 1)), () -> allowed ^= bit);
+        }
+        sourceButton = button(9, 62, 169, Component.empty(), () -> source = (source + 1) % 3);
+        sourceButton.setTooltip(Tooltip.create(label("build.sources")));
+        refillCount = numberBox(9, 42, 2, "count", current.count());
+        budget = numberBox(59, 119, 19, "budget", current.remaining());
+        applyButton = button(9, 117, 103, Component.empty(), () -> configure(draft()));
+        applyButton.setTooltip(Tooltip.create(label("build.apply_help")));
+        stopButton = button(115, 117, 63, label("build.stop"), () -> configure(Building.Settings.OFF));
+    }
+
+    private EditBox numberBox(int x, int width, int length, String key, long value) {
+        var box = addRenderableWidget(new EditBox(font, leftPos + x, topPos + 94, width, 18, label("build." + key)));
+        box.setMaxLength(length);
+        box.setValue(Long.toString(value));
+        box.setTooltip(Tooltip.create(label("build." + key + "_help")));
+        return box;
+    }
+
+    private Building.Settings draft() {
+        try {
+            return new Building.Settings(allowed, Integer.parseInt(refillCount.getValue()), source,
+                    source == Building.STOCK ? 0 : Long.parseLong(budget.getValue()));
+        } catch (NumberFormatException invalid) {
+            return null;
+        }
+    }
+
+    private void configure(Building.Settings settings) {
+        if (settings == null || !settings.valid()) return;
+        ClientPacketDistributor.sendToServer(new Configure(menu.session, ++menu.sequence, settings));
+    }
+
+    private void drawBuilding(GuiGraphicsExtractor g) {
+        var current = menu.owner.getData(EnergyBackpack.BUILD);
+        boolean on = current.slots() != 0;
+        var next = draft();
+        for (int i = 0; i < 9; i++) hotbar[i].setSelected((allowed & 1 << i) != 0);
+        sourceButton.setMessage(label("build.source_" + source));
+        budget.setEditable(source != Building.STOCK);
+        applyButton.setMessage(label(on ? "build.apply" : "build.start"));
+        applyButton.active = allowed != 0 && next != null && next.valid() && !next.equals(current);
+        stopButton.active = on;
+        g.text(font, label("build.slots"), 10, 29, INK, false);
+        g.text(font, label("build.count"), 10, 82, INK, false);
+        g.text(font, label("build.budget"), 60, 82, INK, false);
+        display(g, 8, 135, 171, 16);
+        g.text(font, fit(font, on ? label("build.running", current.remaining()) : label("build.off"), 163),
+                12, 139, on ? ACCENT : MUTED, false);
+        g.text(font, label("build.placement"), 190, 146, INK, false);
+        g.text(font, label("build.pick"), 190, 159, INK, false);
+        g.text(font, label("build.first"), 190, 172, INK, false);
     }
 
     private void send(int action, int index, int dest) {
         ClientPacketDistributor.sendToServer(new Action(menu.session, ++menu.sequence, action, index, dest));
     }
 
-    private void showStorage(boolean storage) {
-        if (menu.storageView != storage) {
-            send(VIEW, storage ? 1 : 0, 0);
+    private void showTab(int tab) {
+        boolean storage = tab != 0, build = tab == 2;
+        if (menu.storageView != storage || menu.buildView != build) {
+            send(VIEW, tab, 0);
             menu.storageView = storage;
+            menu.buildView = build;
             menu.notice = null;
             draggingScroll = isQuickCrafting = false;
             quickCraftSlots.clear();
@@ -103,7 +172,12 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
             toGrid = 0;
         }
         exchangeTab.setSelected(!storage);
-        storageTab.setSelected(storage);
+        storageTab.setSelected(tab == 1);
+        if (buildTab != null) {
+            buildTab.setSelected(build);
+            for (var slot : hotbar) slot.visible = build;
+            sourceButton.visible = refillCount.visible = budget.visible = applyButton.visible = stopButton.visible = build;
+        }
         search.visible = categoryButton.visible = !storage;
         sortButton.visible = modeButton.visible = favoriteButton.visible = autoButton.visible = !storage;
         if (storage) {
@@ -215,11 +289,13 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
         if (!menu.storageView) {
             display(g, 7, 24, 107, 16);
             drawOffers(g);
+        } else if (menu.buildView) {
+            drawBuilding(g);
         } else {
             g.text(font, label("cargo"), 9, 47, INK, false);
             g.text(font, label("cargo_hint"), 9, 131, SHADOW, false);
             g.text(font, label("move"), 191, 149, INK, false);
-            g.text(font, label("pickup"), 191, 163, INK, false);
+            g.text(font, fit(font, label("storage_pickup"), 119), 191, 163, INK, false);
         }
         g.pose().popMatrix();
     }
@@ -390,7 +466,7 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
     }
 
     private boolean directSlot(int index) {
-        return index != menu.lockedSlot() && (playerSlot(index) || menu.storageView && cargoSlot(index));
+        return !menu.buildView && index != menu.lockedSlot() && (playerSlot(index) || menu.storageView && cargoSlot(index));
     }
 
     private void transfer(int index, ItemStack stack, int button) {
@@ -412,10 +488,11 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
         if (minecraft.options.keyInventory.matchesMouse(event)) { onClose(); return true; }
         if (consumed != -1) return true;
         if (showSkills) { showSkills = false; consumed = button; return true; }
-        if (!search.isMouseOver(x, y)) setFocused(null);
-        if (exchangeTab.isMouseOver(x, y) || storageTab.isMouseOver(x, y)) {
+        if (!search.isMouseOver(x, y) && !(menu.buildView && (budget.isMouseOver(x, y) || refillCount.isMouseOver(x, y)))) setFocused(null);
+        var tab = exchangeTab.isMouseOver(x, y) ? exchangeTab : storageTab.isMouseOver(x, y) ? storageTab : buildTab;
+        if (tab != null && tab.isMouseOver(x, y)) {
             consumed = button;
-            (storageTab.isMouseOver(x, y) ? storageTab : exchangeTab).mouseClicked(event, doubleClick);
+            tab.mouseClicked(event, doubleClick);
             return true;
         }
         if (!menu.storageView && x >= leftPos + 173 && x < leftPos + 182 && y >= topPos + 42 && y < topPos + 152) {
@@ -458,9 +535,9 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
 
     @Override public boolean keyPressed(KeyEvent event) {
         if (event.isEscape()) { onClose(); return true; }
-        if (search.isFocused() && search.visible) {
+        if (getFocused() instanceof EditBox box && box.visible) {
             if (event.isConfirmation()) setFocused(null);
-            else search.keyPressed(event);
+            else box.keyPressed(event);
             return true;
         }
         if (minecraft.options.keyInventory.matches(event)) { onClose(); return true; }

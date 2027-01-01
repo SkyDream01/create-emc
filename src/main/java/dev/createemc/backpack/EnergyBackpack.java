@@ -43,6 +43,11 @@ public final class EnergyBackpack extends Item {
                     .copyOnDeath().sync((holder, viewer) -> holder == viewer,
                             Identifier.STREAM_CODEC.apply(ByteBufCodecs.list())).build());
 
+    // Per wear session. Spending authority must never travel with a dropped pack or survive logout.
+    static final Supplier<AttachmentType<Building.Settings>> BUILD = ATTACHMENTS.register("building",
+            () -> AttachmentType.builder(() -> Building.Settings.OFF)
+                    .sync((holder, viewer) -> holder == viewer, Building.Settings.CODEC).build());
+
     public EnergyBackpack(Properties properties) {
         super(properties.stacksTo(1).rarity(Rarity.EPIC).fireResistant());
     }
@@ -95,6 +100,7 @@ public final class EnergyBackpack extends Item {
             inv.setItem(slot, ItemStack.EMPTY);
             player.setData(BACK, stack);
         }
+        player.removeData(BUILD);
         updateLook(player);
         return true;
     }
@@ -113,6 +119,7 @@ public final class EnergyBackpack extends Item {
     @SubscribeEvent public static void onDeath(LivingDropsEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)
                 || player.level().getGameRules().get(GameRules.KEEP_INVENTORY)) return;
+        player.removeData(BUILD);
         var pack = player.removeData(BACK);
         if (pack == null || pack.isEmpty()) return;
         var drop = new ItemEntity(player.level(), player.getX(), player.getY(), player.getZ(), pack);

@@ -28,7 +28,8 @@ tasks.register('verifyModJar') {
                 throw new GradleException('Incorrect release version in neoforge.mods.toml')
             ['assets/create_emc/ponder/energy_backpack.nbt', 'assets/create_emc/textures/item/backpack.png',
              'dev/createemc/backpack/BackpackMenu.class', 'dev/createemc/backpack/BackpackScreen.class',
-             'dev/createemc/crafting/CraftingPlanner.class', 'dev/createemc/crafting/RecipeLayout.class'].each { path ->
+             'dev/createemc/backpack/Building.class', 'dev/createemc/mixin/PlacementMixin.class',
+             'dev/createemc/mixin/PickBlockMixin.class', 'dev/createemc/crafting/CraftingPlanner.class', 'dev/createemc/crafting/RecipeLayout.class'].each { path ->
                 if (!paths.contains(path) || jar.getEntry(path).size <= 0)
                     throw new GradleException("Missing or empty JAR entry: $path")
             }

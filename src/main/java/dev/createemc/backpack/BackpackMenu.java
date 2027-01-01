@@ -51,7 +51,7 @@ public final class BackpackMenu extends AbstractContainerMenu {
     private final ResultContainer result = new ResultContainer();
     private final Catalog catalog;
     private boolean closed;
-    boolean storageView;
+    boolean storageView, buildView;
     int workingUntil;
     // Client-side view, keyed by a stable server-assigned index.
     final Map<Integer, BackpackNetwork.Offer> offers = new LinkedHashMap<>();
@@ -102,9 +102,9 @@ public final class BackpackMenu extends AbstractContainerMenu {
         bag.getOrDefault(DataComponents.CONTAINER, ItemContainerContents.EMPTY).copyInto(cargo.getItems());
         for (int i = 0; i < 27; i++) {
             addSlot(new Slot(cargo, i, 9 + i % 9 * 18, 69 + i / 9 * 18) {
-                @Override public boolean mayPlace(ItemStack stack) { return storageView && fits(stack); }
-                @Override public boolean mayPickup(Player p) { return storageView; }
-                @Override public boolean isActive() { return storageView; }
+                @Override public boolean mayPlace(ItemStack stack) { return isActive() && fits(stack); }
+                @Override public boolean mayPickup(Player p) { return storageView && !buildView; }
+                @Override public boolean isActive() { return storageView && !buildView; }
             });
         }
         addSlot(new Slot(cargo, 27, 291, 52) {
@@ -243,7 +243,7 @@ public final class BackpackMenu extends AbstractContainerMenu {
         if (!accept(player, msg.session(), msg.sequence())) return;
         int slot = msg.slot();
         boolean cursor = slot == RECYCLE;
-        if (storageView != msg.storage() || slot == lockedSlot()
+        if (buildView || storageView != msg.storage() || slot == lockedSlot()
                 || !(playerSlot(slot) || (storageView ? cargoSlot(slot) : cursor))
                 || !cursor && (!getCarried().isEmpty() || !getSlot(slot).mayPickup(player))
                 || msg.expected().isEmpty() || !ItemStack.matches(msg.expected(), cursor ? getCarried() : getSlot(slot).getItem())) {
@@ -293,7 +293,7 @@ public final class BackpackMenu extends AbstractContainerMenu {
     }
 
     private boolean moveCargo(Player player, int index, boolean one) {
-        if (!storageView) return false;
+        if (!storageView || buildView) return false;
         var sourceSlot = getSlot(index);
         var stack = sourceSlot.getItem();
         boolean intoBag = playerSlot(index);
@@ -326,12 +326,22 @@ public final class BackpackMenu extends AbstractContainerMenu {
         return old;
     }
 
+    void configure(ServerPlayer player, BackpackNetwork.Configure msg) {
+        if (!accept(player, msg.session(), msg.sequence())) return;
+        if (source != WORN || !buildView || !msg.settings().valid()) {
+            reject(player, "changed");
+            return;
+        }
+        player.setData(BUILD, msg.settings());
+    }
+
     void action(ServerPlayer player, BackpackNetwork.Action msg) {
         if (!accept(player, msg.session(), msg.sequence())) return;
         if (msg.action() == BackpackNetwork.VIEW) {
-            if (msg.index() == 0 || msg.index() == 1) {
+            if (msg.index() == 0 || msg.index() == 1 || msg.index() == 2 && source == WORN) {
                 resetQuickCraft();
-                storageView = msg.index() == 1;
+                storageView = msg.index() != 0;
+                buildView = msg.index() == 2;
             }
             return;
         }

@@ -18,6 +18,7 @@ import com.yaskulsky.equivox.gameObjs.block_entities.RelayMK1BlockEntity;
 import com.yaskulsky.equivox.gameObjs.registries.PEBlocks;
 import com.yaskulsky.equivox.gameObjs.registries.PEItems;
 import dev.createemc.backpack.BackpackGameTests;
+import dev.createemc.backpack.BuildingGameTests;
 import dev.createemc.cannon.CannonSupply;
 import dev.createemc.cannon.EmcChecklist;
 import dev.createemc.crafting.CraftingPlanner;
@@ -101,6 +102,14 @@ public final class CrateGameTests {
             Map.entry("stock_order_protocol", CrateMenuGameTests::stockOrderProtocol),
             Map.entry("crate_upgrade_118", CrateGameTests::crateUpgrade118),
             Map.entry("crate_supply_and_stock_are_independent", CrateGameTests::crateSupplyAndStockAreIndependent),
+            Map.entry("continuous_building", BuildingGameTests::continuousBuilding),
+            Map.entry("building_budget", BuildingGameTests::buildingBudget),
+            Map.entry("building_guards", BuildingGameTests::buildingGuards),
+            Map.entry("building_variants", BuildingGameTests::buildingVariants),
+            Map.entry("building_pick", BuildingGameTests::buildingPick),
+            Map.entry("building_module", BuildingGameTests::buildingModule),
+            Map.entry("building_full_inventory", BuildingGameTests::buildingFullInventory),
+            Map.entry("building_session", BuildingGameTests::buildingSession),
             Map.entry("backpack_pickup_never_sells", BackpackGameTests::pickupNeverSells),
             Map.entry("cannon_resumes_after_ingredient_refill", CrateGameTests::cannonResumesAfterIngredientRefill),
             Map.entry("planner_reads_knowledge_on_each_request", CrateGameTests::plannerReadsKnowledgeOnEachRequest),

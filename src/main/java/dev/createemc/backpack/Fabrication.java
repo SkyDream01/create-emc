@@ -5,14 +5,18 @@ import static dev.createemc.backpack.BackpackMenu.*;
 import com.yaskulsky.equivox.api.ItemInfo;
 import com.yaskulsky.equivox.api.capabilities.IKnowledgeProvider;
 import com.yaskulsky.equivox.gameObjs.container.inventory.TransmutationInventory;
+import dev.createemc.CreateEmc;
 import dev.createemc.crafting.CraftingPlanner.State;
 import dev.createemc.crafting.CraftingPlanner;
 import dev.createemc.tech.Prices;
 import java.math.BigInteger;
 import java.util.*;
+import net.minecraft.core.NonNullList;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
 
 /** One immutable input snapshot. A preview is never a payment authorization. */
 final class Fabrication {
@@ -25,38 +29,66 @@ final class Fabrication {
     final State state;
     final CraftingPlanner planner;
     private final List<ItemStack> before = new ArrayList<>();
-    private final ItemStack original;
+    private final ItemStack bag, original;
+    private final NonNullList<ItemStack> cargo;
+    private final Building.Settings building;
+    private final int locked;
+    private final BigInteger budget;
     private static final int SIZE = UPGRADE - PLAYER;
 
     Fabrication(BackpackMenu menu, ServerPlayer player, IKnowledgeProvider provider, Prices prices) {
+        this(menu, player, provider, prices, menu.bag, menu.cargo.getItems(), null);
+    }
+
+    Fabrication(ServerPlayer player, IKnowledgeProvider provider, Prices prices, ItemStack bag,
+                NonNullList<ItemStack> cargo, Building.Settings building) {
+        this(null, player, provider, prices, bag, cargo, building);
+    }
+
+    private Fabrication(BackpackMenu menu, ServerPlayer player, IKnowledgeProvider provider, Prices prices,
+                        ItemStack bag, NonNullList<ItemStack> cargo, Building.Settings building) {
         this.menu = menu;
+        this.bag = bag;
+        this.cargo = cargo;
+        this.building = building;
+        locked = menu == null ? -100 : menu.lockedSlot();
         this.player = player;
         this.provider = provider;
         this.prices = prices;
         balance = provider.getEmc();
-        module = menu.module();
-        original = menu.bag.copy();
+        budget = building == null ? balance : balance.min(BigInteger.valueOf(building.remaining()));
+        module = cargo.get(27).is(CreateEmc.MODULE.get()) && (building == null || building.source() == Building.CRAFT);
+        original = bag.copy();
         var inputs = new ArrayList<ItemStack>();
         for (int i = PLAYER; i < UPGRADE; i++) {
-            var stack = menu.getSlot(i).getItem().copy();
+            var stack = stackAt(i).copy();
             before.add(stack);
             inputs.add(usable(i, stack) ? stack : ItemStack.EMPTY);
         }
         state = new State(inputs, ProcessCredits.read(original, player.registryAccess()));
-        planner = new CraftingPlanner(player.level(), prices, provider::hasKnowledge, module, balance);
+        planner = new CraftingPlanner(player.level(), prices, provider::hasKnowledge, module, budget);
+    }
+
+    // The closed pack uses the same slot order as the menu, without opening a temporary container.
+    private ItemStack stackAt(int slot) {
+        if (menu != null) return menu.getSlot(slot).getItem();
+        if (slot >= STORAGE) return cargo.get(slot - STORAGE);
+        if (slot >= ARMOR) return ItemStack.EMPTY;
+        return player.getInventory().getItem((slot - PLAYER + 9) % 36);
     }
 
     private boolean usable(int slot, ItemStack stack) {
         // Never feed equipped, named, enchanted or data-bearing equipment to a generic ingredient.
-        return (slot < ARMOR || slot >= STORAGE) && slot != menu.lockedSlot() && !stack.isEmpty()
+        if (building != null && (stack.isDamageableItem() || stack.isEnchanted() || stack.has(DataComponents.CONTAINER))) return false;
+        return (slot < (building == null ? ARMOR : HOTBAR) || slot >= STORAGE) && slot != locked && !stack.isEmpty()
                 && stack.getComponentsPatch().isEmpty() && EnergyBackpack.fits(stack);
     }
 
     boolean unchanged() {
-        if (menu.module() != module || !balance.equals(provider.getEmc()) || Prices.of(player) != prices
-                || !ItemStack.matches(original, menu.bag)) return false;
-        if (module) for (int i = 0; i < SIZE; i++)
-            if (!ItemStack.matches(before.get(i), menu.getSlot(PLAYER + i).getItem())) return false;
+        if (menu != null && menu.module() != module || !balance.equals(provider.getEmc()) || Prices.of(player) != prices
+                || !ItemStack.matches(original, bag)) return false;
+        if (module || building != null) for (int i = 0; i < SIZE; i++)
+            if (!ItemStack.matches(before.get(i), stackAt(PLAYER + i))) return false;
         return true;
     }
 
@@ -72,7 +104,7 @@ final class Fabrication {
     private long insert(List<ItemStack> slots, ItemStack sample, long left, int start, int end) {
         for (int pass = 0; pass < 2 && left > 0; pass++) {
             for (int i = start; i < end && left > 0; i++) {
-                if (i == menu.lockedSlot()) continue;
+                if (i == locked) continue;
                 var old = slots.get(i - PLAYER);
                 if (old.isEmpty() != (pass == 1)) continue;
                 int put = (int)Math.min(left, room(old, sample));
@@ -105,7 +137,7 @@ final class Fabrication {
             var remainder = entry.getKey().createStack();
             long n = entry.getValue();
             if (EnergyBackpack.fits(remainder)) n = insert(slots, remainder, n, STORAGE, UPGRADE);
-            if (insert(slots, remainder, n, PLAYER, ARMOR) != 0) return false;
+            if (insert(slots, remainder, n, PLAYER, building == null ? ARMOR : HOTBAR) != 0) return false;
         }
         return true;
     }
@@ -155,7 +187,7 @@ final class Fabrication {
     }
 
     private Delivery stage(ItemInfo target, int destination, int count, State plan) {
-        if (plan == null || !plan.missing().isEmpty() || plan.cost().compareTo(balance) > 0) return null;
+        if (plan == null || !plan.missing().isEmpty() || plan.cost().compareTo(budget) > 0) return null;
         var left = new LinkedHashMap<>(plan.stock());
         var slots = remaining(left);
         var sample = target.createStack();
@@ -184,7 +216,7 @@ final class Fabrication {
             // A direct exchange cannot free any ingredient slots.
             int available = 0;
             for (int i = PLAYER; i < ARMOR && available < limit; i++)
-                if (i != menu.lockedSlot()) available += room(before.get(i - PLAYER), sample);
+                if (i != locked) available += room(before.get(i - PLAYER), sample);
             limit = Math.min(limit, available);
         }
         if (limit < 1) return 0;
@@ -197,20 +229,79 @@ final class Fabrication {
         if (!menu.stillValid(player) || menu != player.containerMenu || !unchanged() || !plan.authorized(prices, provider::hasKnowledge)
                 || !ItemStack.matches(cursor, menu.getCarried())
                 || destination > 0 && destination < PLAYER && !ItemStack.matches(grid, menu.getSlot(destination).getItem())) return 0;
+        return commit(best, destination, credits);
+    }
+
+    private Component refillFailure(ItemInfo target) {
+        if (module && !prices.routes(target).isEmpty()) {
+            // This diagnostic shares the same work cap as the order and can never commit.
+            var preview = planner.supply(state, target, 1, true);
+            if (preview == null) return Component.translatable("create_emc.planner.limit");
+            if (!preview.blocked().isEmpty()) return Component.translatable(preview.blocked().values().iterator().next().translation());
+            if (!preview.missing().isEmpty()) {
+                var missing = preview.missing().entrySet().iterator().next();
+                return EnergyBackpack.label("missing", missing.getKey().createStack().getHoverName(), missing.getValue());
+            }
+            if (preview.cost().compareTo(budget) <= 0) return Component.translatable("create_emc.planner.space");
+        } else if (unit(target) <= 0) {
+            if (building.source() == Building.CRAFT && !module) return EnergyBackpack.label("build.module");
+            var tech = prices.missing(target);
+            if (module && tech != null) return EnergyBackpack.label("build.tech", tech.title());
+            return Component.translatable(prices.exchange(target) > 0 ? "create_emc.crate.preview.unlearned"
+                    : module ? "create_emc.crate.preview.no_recipe" : "create_emc.crate.preview.no_emc");
+        }
+        if (building.remaining() == 0) return EnergyBackpack.label("build.exhausted");
+        return EnergyBackpack.label(budget.compareTo(balance) < 0 ? "build.cap" : "build.balance");
+    }
+
+    void refill(ItemInfo target, int slot, int count) {
+        planner.beginDelivery();
+        var best = largestDelivery(target, HOTBAR + slot, count);
+        if (best == null) {
+            player.sendOverlayMessage(refillFailure(target));
+            return;
+        }
+        var credits = ProcessCredits.encode(original, player.registryAccess(), best.plan().balances());
+        if (player.containerMenu != player.inventoryMenu || !player.isAlive() || player.hasInfiniteMaterials()
+                || player.getData(EnergyBackpack.BACK) != bag || player.getData(EnergyBackpack.BUILD) != building
+                || !player.getInventory().getItem(slot).isEmpty() || !unchanged()
+                || !best.plan().authorized(prices, provider::hasKnowledge)) return;
+        if (commit(best, HOTBAR + slot, credits) == 0) player.sendOverlayMessage(EnergyBackpack.label("failed"));
+    }
+
+    private int commit(Delivery best, int destination, CustomData credits) {
+        var plan = best.plan();
+        var after = balance.subtract(plan.cost());
+        provider.setEmc(after);
+        if (!provider.getEmc().equals(after)) {
+            provider.setEmc(balance);
+            return 0;
+        }
         for (int i = 0; i < SIZE; i++) {
             if (ItemStack.matches(before.get(i), best.slots().get(i))) continue;
-            if (PLAYER + i >= STORAGE) menu.cargo.getItems().set(PLAYER + i - STORAGE, best.slots().get(i));
+            if (PLAYER + i >= STORAGE) cargo.set(PLAYER + i - STORAGE, best.slots().get(i));
+            else if (menu == null) player.getInventory().setItem((i + 9) % 36, best.slots().get(i));
             else menu.getSlot(PLAYER + i).set(best.slots().get(i));
         }
-        if (credits.isEmpty()) menu.bag.remove(DataComponents.CUSTOM_DATA);
-        else menu.bag.set(DataComponents.CUSTOM_DATA, credits);
-        menu.saveCargo();
-        if (destination == CURSOR) menu.setCarried(best.output());
-        else if (destination > 0 && destination < PLAYER) menu.getSlot(destination).set(best.output());
-        provider.setEmc(balance.subtract(plan.cost()));
+        if (credits.isEmpty()) bag.remove(DataComponents.CUSTOM_DATA);
+        else bag.set(DataComponents.CUSTOM_DATA, credits);
+        if (building != null) {
+            Building.save(bag, cargo);
+            player.getInventory().setChanged();
+            long remaining = building.remaining() - plan.cost().longValueExact();
+            if (plan.cost().signum() > 0) {
+                player.setData(EnergyBackpack.BUILD, new Building.Settings(building.slots(), building.count(),
+                        building.source(), remaining));
+                player.sendOverlayMessage(EnergyBackpack.label("build.spent", plan.cost(), remaining));
+            }
+        } else {
+            menu.saveCargo();
+            if (destination == CURSOR) menu.setCarried(best.output());
+            else if (destination > 0 && destination < PLAYER) menu.getSlot(destination).set(best.output());
+        }
         provider.syncEmc(player);
         if (!plan.made().isEmpty()) {
-            menu.workingUntil = player.tickCount + 30;
+            if (menu != null) menu.workingUntil = player.tickCount + 30;
             var table = new TransmutationInventory(player);
             for (var made : plan.crafted()) if (prices.exchange(made) > 0) table.handleKnowledge(made);
         }
