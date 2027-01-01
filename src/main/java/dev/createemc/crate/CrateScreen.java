@@ -21,10 +21,9 @@ import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
 @EventBusSubscriber(modid = CreateEmc.ID, value = Dist.CLIENT)
 public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
     private static final int CONTROLS_Y = 37;
-    private Button buyOne;
-    private Button buyStack;
-    private Button craft;
-    private int craftState;
+    private Button choose;
+    private Button configure;
+    private Button cancel;
 
     @SubscribeEvent
     public static void renderers(EntityRenderersEvent.RegisterRenderers event) {
@@ -70,14 +69,12 @@ public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
         super.init();
         button(label("supply"), "mark_help", 12, 13, 74,
                 () -> minecraft.gui.pushScreenLayer(new CrateTargetScreen(menu, true)));
-        button(label("stock"), "stock_help", 12, CONTROLS_Y, 74,
+        choose = button(label("stock"), "stock_help", 12, CONTROLS_Y, 74,
                 () -> minecraft.gui.pushScreenLayer(new CrateTargetScreen(menu, false)));
-        buyOne = button(Component.literal("+1"), "buy_one", 191, CONTROLS_Y, 28, () -> click(CrateMenu.BUY_ONE));
-        buyStack = button(Component.literal("+\u25A4"), "buy_stack", 221, CONTROLS_Y, 28, () -> click(CrateMenu.BUY_STACK));
-        craft = addRenderableWidget(new BrassButton(leftPos + 251, topPos + CONTROLS_Y, 42, 18,
-                Component.literal("\u25B6"), ignored -> click(CrateMenu.TOGGLE_CRAFT),
-                ignored -> label(menu.running() ? "craft_stop" : "craft_start")));
-        craftState = Integer.MIN_VALUE;
+        configure = button(label("order"), "order_help", 191, CONTROLS_Y, 65,
+                () -> minecraft.gui.pushScreenLayer(CrateTargetScreen.order(menu)));
+        cancel = button(label("cancel"), "cancel_help", 258, CONTROLS_Y, 35,
+                () -> minecraft.gameMode.handleInventoryButtonClick(menu.containerId, CrateMenu.CANCEL));
         updateControls();
     }
 
@@ -88,24 +85,10 @@ public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
         return addRenderableWidget(button);
     }
 
-    private void click(int id) { minecraft.gameMode.handleInventoryButtonClick(menu.containerId, id); }
-
     private void updateControls() {
-        buyOne.active = buyStack.active = menu.hasStockTarget();
-        craft.active = menu.hasStockTarget() && menu.hasModule();
-        int state = menu.running() ? menu.status() : -1;
-        if (state == craftState) return;
-        craftState = state;
-        craft.setMessage(Component.literal(state == -1 ? "\u25B6" : "\u25A0"));
-        var tooltip = label(state == -1 ? "craft_start" : "craft_stop");
-        if (state != -1) {
-            tooltip.append("\n").append(label(switch (state) {
-                case 1 -> "craft_waiting";
-                case 2 -> "craft_full";
-                default -> "craft_running";
-            }));
-        }
-        craft.setTooltip(Tooltip.create(tooltip));
+        choose.active = !menu.running();
+        configure.active = menu.hasStockTarget();
+        cancel.active = menu.running();
     }
 
     @Override public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
@@ -122,6 +105,12 @@ public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
             var lines = new java.util.ArrayList<Component>();
             lines.add(label(supply ? "supply" : "stock").withStyle(net.minecraft.ChatFormatting.GOLD));
             if (hoveredSlot.hasItem()) lines.add(hoveredSlot.getItem().getHoverName());
+            if (supply && menu.supplyLabel().equals("linked")) lines.add(label("linked_help"));
+            if (!supply && menu.hasStockTarget()) {
+                lines.add(menu.progress());
+                lines.add(label(menu.status().key()));
+                menu.addHistory(lines);
+            }
             lines.add(label("target_help"));
             lines.add(label(supply ? "mark_help" : "stock_help"));
             graphics.setTooltipForNextFrame(font, lines, java.util.Optional.empty(), mouseX, mouseY);
@@ -160,11 +149,22 @@ public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
     @Override protected void extractLabels(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
         graphics.text(font, title, titleLabelX, titleLabelY, INK, false);
         graphics.text(font, playerInventoryTitle, inventoryLabelX, inventoryLabelY, INK, false);
-        String stock = !menu.hasStockTarget() ? "unset" : !menu.running() ? "idle" : switch (menu.status()) {
-            case 1 -> "waiting";
-            case 2 -> "full";
-            default -> "active";
-        };
+        String stock = !menu.hasStockTarget() ? "unset" : menu.status().key();
+        if (menu.hasStockTarget()) {
+            display(graphics, 9, 67, 57, 58);
+            graphics.centeredText(font, fit(font, label(switch (menu.mode()) {
+                case FIXED -> "fixed";
+                case MAINTAIN -> "keep";
+                case LEGACY -> "legacy";
+                default -> "inventory";
+            }), 53), 37, 74, GOLD);
+            int amount = menu.mode() == StockOrder.Mode.FIXED ? menu.delivered() : menu.have();
+            graphics.centeredText(font, Integer.toString(amount), 37, 89, TEXT);
+            if (menu.goal() > 0) {
+                graphics.horizontalLine(17, 57, 101, BRASS);
+                graphics.centeredText(font, Integer.toString(menu.goal()), 37, 108, ACCENT);
+            }
+        }
         graphics.text(font, fit(font, label(menu.supplyLabel()), 51), 113, 18, INK, false);
         graphics.text(font, fit(font, label(stock), 51), 113, 42, INK, false);
         var progress = TechProgress.count();

@@ -15,6 +15,41 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 
 public final class CrateMenuGameTests {
+    public static void stockTick(CrateEntity crate) {
+        if (crate.running()) crate.order().tick(crate, crate.getLevel().getGameTime());
+    }
+
+    public static void stockOrderProtocol(GameTestHelper test) {
+        var pos = new BlockPos(2, 1, 2);
+        test.setBlock(pos, CreateEmc.CRATE.get());
+        var crate = test.getBlockEntity(pos, CrateEntity.class);
+        var owner = net.neoforged.neoforge.common.util.FakePlayerFactory.get(test.getLevel(),
+                new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "Stock"));
+        owner.setPos(net.minecraft.world.phys.Vec3.atCenterOf(crate.getBlockPos()));
+        crate.claim(owner);
+        crate.setStockTarget(new ItemStack(Items.STONE));
+        var menu = new CrateMenu(7, owner.getInventory(), crate);
+        var preview = new StockPayload(7, 1, 16, 32, false);
+        var submit = new StockPayload(7, 1, 16, 32, true);
+        var buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), test.getLevel().registryAccess());
+        try {
+            StockPayload.CODEC.encode(buf, preview);
+            menu.stock(owner, StockPayload.CODEC.decode(buf));
+        } finally {
+            buf.release();
+        }
+        menu.stock(owner, new StockPayload(7, 1, 16, 33, true));
+        menu.stock(owner, new StockPayload(8, 1, 16, 32, true));
+        test.assertFalse(crate.running(), "No mismatched amount or menu");
+        menu.stock(owner, submit);
+        test.assertTrue(crate.running() && crate.order().minimum == 16 && crate.order().goal == 32, "Accept once");
+        menu.clickMenuButton(owner, CrateMenu.CANCEL);
+        menu.stock(owner, submit);
+        test.assertFalse(crate.running() || crate.startOrder(-1, 10) || crate.startOrder(11, 10)
+                || crate.startOrder(0, Integer.MAX_VALUE) || crate.startOrder(0, 0), "Reject replay and malformed orders");
+        test.succeed();
+    }
+
     public static void ownerAndReachProtectGhostTarget(GameTestHelper test) {
         var pos = new BlockPos(2, 1, 2);
         test.setBlock(pos, CreateEmc.CRATE.get());
@@ -32,7 +67,7 @@ public final class CrateMenuGameTests {
         menu.clicked(CrateEntity.SUPPLY, 0, ContainerInput.PICKUP, other);
         test.assertTrue(crate.supplyTarget().isEmpty(), "Only owner can edit supply");
         menu.clicked(CrateEntity.STOCK, 0, ContainerInput.PICKUP, other);
-        test.assertTrue(crate.stockTarget().isEmpty() && !menu.clickMenuButton(other, CrateMenu.BUY_ONE),
+        test.assertTrue(crate.stockTarget().isEmpty() && !menu.clickMenuButton(other, CrateMenu.CANCEL),
                 "Reject other players' edits and purchases");
         menu.clicked(CrateEntity.STOCK, 0, ContainerInput.PICKUP, owner);
         test.assertTrue(crate.stockTarget().getCount() == 1 && menu.getCarried().getCount() == 7, "Copy one ghost sample");

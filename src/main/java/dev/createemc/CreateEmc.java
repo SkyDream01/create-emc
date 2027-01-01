@@ -8,6 +8,7 @@ import dev.createemc.crate.CrateBlock;
 import dev.createemc.crate.CrateEntity;
 import dev.createemc.crate.CrateMenu;
 import dev.createemc.crate.SetTargetPayload;
+import dev.createemc.crate.StockPayload;
 import dev.createemc.emc.Knowledge;
 import dev.createemc.energy.*;
 import dev.createemc.tech.*;
@@ -123,7 +124,7 @@ public final class CreateEmc {
     }
 
     private void network(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("11");
+        var registrar = event.registrar("12");
         BackpackNetwork.register(registrar);
         registrar
                 .playToClient(Prices.Sync.TYPE, Prices.Sync.CODEC, (payload, context) -> payload.apply(context.player()))
@@ -132,6 +133,10 @@ public final class CreateEmc {
                             && menu.containerId == payload.containerId()) {
                         menu.selectTarget(player, payload);
                     }
+                })
+                .playToServer(StockPayload.TYPE, StockPayload.CODEC, (payload, context) -> {
+                    if (context.player() instanceof ServerPlayer player && player.containerMenu instanceof CrateMenu menu)
+                        menu.stock(player, payload);
                 })
                 .playToClient(CraftingPreviewPayload.TYPE, CraftingPreviewPayload.CODEC, (payload, context) -> {
                     if (context.player().containerMenu instanceof CrateMenu menu && menu.containerId == payload.containerId()) {

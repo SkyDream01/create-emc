@@ -361,6 +361,8 @@ public final class BackpackClientTest {
                 box.claim(sp);
                 box.setSupplyTarget(new ItemStack(Items.DIAMOND));
                 box.setStockTarget(new ItemStack(Items.DIRT));
+                dev.createemc.emc.Knowledge.learn(sp.level(), id, java.util.Set.of(ItemInfo.fromItem(Items.CRAFTING_TABLE)));
+                box.insertEmc(100000, com.yaskulsky.equivox.api.capabilities.block_entity.IEmcStorage.EmcAction.EXECUTE);
                 sp.openMenu(box);
             });
         } else if (stage == 9 && game.gui.screen() instanceof CrateScreen screen) {
@@ -381,7 +383,16 @@ public final class BackpackClientTest {
                 click(screen, 32, 45, MOUSE_BUTTON_LEFT);
                 crateStep++;
             } else if (crateStep == 8 && stock.is(Items.CRAFTING_TABLE) && supply.getItem().is(Items.ENDER_PEARL)
-                    && box.supplyTarget().is(Items.ENDER_PEARL)) {
+                    && box.supplyTarget().is(Items.ENDER_PEARL) && menu.getSlot(0).getItem().getCount() == 1) {
+                capture(game, "crate-added");
+                click(screen, 213, 45, MOUSE_BUTTON_LEFT);
+                crateStep++;
+            } else if (crateStep == 11 && menu.getSlot(0).getItem().getCount() == 32
+                    && menu.status() == dev.createemc.crate.StockOrder.Status.SLEEPING) {
+                capture(game, "crate-filled");
+                click(screen, 274, 45, MOUSE_BUTTON_LEFT);
+                crateStep++;
+            } else if (crateStep == 12 && !menu.running()) {
                 screen.onClose();
                 crateStep++;
             }
@@ -398,11 +409,23 @@ public final class BackpackClientTest {
                     break;
                 }
             }
-        } else if (stage == 9 && (crateStep == 4 || crateStep == 7) && game.gui.screen() != null) {
-            capture(game, crateStep == 4 ? "crate-catalog" : "crate-stock");
+        } else if (stage == 9 && crateStep == 4 && game.gui.screen() != null) {
+            capture(game, "crate-catalog");
             game.gui.popScreenLayer();
             crateStep++;
-        } else if (stage == 9 && crateStep == 9 && game.gui.screen() == null && p.getMainHandItem().is(CreateEmc.BACKPACK.get())) {
+        } else if (stage == 9 && (crateStep == 7 || crateStep == 9 || crateStep == 10) && game.gui.screen() != null) {
+            String key = crateStep == 9 ? "keep" : "submit";
+            String label = net.minecraft.network.chat.Component.translatable("create_emc.crate." + key).getString();
+            for (var child : game.gui.screen().children()) {
+                if (child instanceof Button button && button.active && button.getMessage().getString().equals(label)) {
+                    if (crateStep != 9) capture(game, crateStep == 7 ? "crate-stock" : "crate-maintain");
+                    button.onPress(new MouseButtonInfo(MOUSE_BUTTON_LEFT, 0));
+                    crateStep++;
+                    next = System.currentTimeMillis() + 600;
+                    break;
+                }
+            }
+        } else if (stage == 9 && crateStep == 13 && game.gui.screen() == null && p.getMainHandItem().is(CreateEmc.BACKPACK.get())) {
             advance();
             game.gameMode.useItem(p, net.minecraft.world.InteractionHand.MAIN_HAND);
         } else if (stage == 10 && game.gui.screen() instanceof BackpackScreen screen) {

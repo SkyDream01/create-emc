@@ -25,6 +25,8 @@ import dev.createemc.crafting.CraftingPlanner.State;
 import dev.createemc.crate.CrateEntity;
 import dev.createemc.crate.CrateMenu;
 import dev.createemc.crate.CrateMenuGameTests;
+import dev.createemc.crate.StockOrder.Status;
+import static dev.createemc.crate.CrateMenuGameTests.stockTick;
 import dev.createemc.emc.Knowledge;
 import dev.createemc.energy.EnergyGameTests;
 import dev.createemc.tech.*;
@@ -91,6 +93,12 @@ public final class CrateGameTests {
     private static final BlockPos CRATE = new BlockPos(2, 1, 2);
     private static final Identifier STRUCTURE = id("crate_test");
     private static final Map<String, Consumer<GameTestHelper>> TESTS = Map.ofEntries(
+            Map.entry("stock_interleaves_with_shot", CrateGameTests::stockInterleavesWithShot),
+            Map.entry("stock_waits_for_surplus_room", CrateGameTests::stockWaitsForSurplusRoom),
+            Map.entry("fixed_progress_reload", CrateGameTests::fixedProgressReload),
+            Map.entry("maintain_physical_only", CrateGameTests::maintainPhysicalOnly),
+            Map.entry("stock_batch_surplus", CrateGameTests::stockBatchSurplus),
+            Map.entry("stock_order_protocol", CrateMenuGameTests::stockOrderProtocol),
             Map.entry("crate_upgrade_118", CrateGameTests::crateUpgrade118),
             Map.entry("crate_supply_and_stock_are_independent", CrateGameTests::crateSupplyAndStockAreIndependent),
             Map.entry("backpack_pickup_never_sells", BackpackGameTests::pickupNeverSells),
@@ -349,8 +357,10 @@ public final class CrateGameTests {
         setSlot(crate, 0, new ItemStack(Items.DIAMOND, 62));
         crate.insertEmc(Long.MAX_VALUE, EmcAction.EXECUTE);
         test.assertValueEqual(crate.insertEmc(1, EmcAction.EXECUTE), 0L, "Full EMC buffer cannot overflow");
-        test.assertTrue(crate.exchangeToStorage(true), "Fill last two spaces");
-        test.assertFalse(crate.exchangeToStorage(false), "Reject exchange into full storage");
+        crate.startOrder(0, 64);
+        stockTick(crate);
+        stockTick(crate);
+        test.assertTrue(crate.order().status() == Status.FULL && crate.order().delivered() == 2, "Pause with 62 outstanding");
         test.assertValueEqual(total(crate, Items.DIAMOND), 64L, "Stack remains within its limit");
         test.assertValueEqual(crate.availableEmc(), Long.MAX_VALUE - 2 * unit, "Charge exactly twice");
         var menu = new CrateMenu(1, test.makeMockPlayer(GameType.SURVIVAL).getInventory(), crate);
@@ -518,7 +528,7 @@ public final class CrateGameTests {
         test.assertValueEqual(crate.availableEmc(), 0L, "Negative saved buffer");
         setSlot(crate, CrateEntity.MODULE, CreateEmc.MODULE.get().getDefaultInstance());
         test.assertFalse(crate.running(), "Installing the module cannot silently start a job");
-        crate.toggleRunning();
+        crate.startOrder(0, 1);
         crate.setStockTarget(ItemStack.EMPTY);
         test.assertFalse(crate.running(), "Clearing the target stops a job");
         test.succeed();
@@ -994,6 +1004,14 @@ public final class CrateGameTests {
             var output = i == 0 ? Items.AIR : i == 1 || i == 4 ? Items.STONE : Items.DIAMOND;
             var order = i == 0 || i == 2 ? Items.AIR : Items.STONE;
             var saved = box.saveWithoutMetadata(registry);
+            // 1.1.9 had the two samples and Running, but no order configuration.
+            if (i == 3) {
+                var previous = saved.copy();
+                for (String key : List.of("StockMode", "StockSource", "StockPause", "StockMinimum", "StockGoal",
+                        "StockDelivered", "StockFilling", "StockModule")) previous.remove(key);
+                box.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registry, previous));
+                test.assertValueEqual(box.saveWithoutMetadata(registry), saved, "1.1.9 and 1.1.8 migrate to the same continuous order");
+            }
             for (int pass = 0; pass < 2; pass++) {
                 box.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registry, saved));
                 var next = box.saveWithoutMetadata(registry);
@@ -1035,6 +1053,153 @@ public final class CrateGameTests {
         });
     }
 
+    private static void reloadOrder(GameTestHelper test, CrateEntity box) {
+        var registry = test.getLevel().registryAccess();
+        var tag = box.saveWithoutMetadata(registry);
+        box.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registry, tag));
+    }
+
+    public static void stockInterleavesWithShot(GameTestHelper test) {
+        var f = crate(test, Items.STONE);
+        var box = f.crate;
+        var stone = ItemInfo.fromItem(Items.STONE);
+        Knowledge.learn(test.getLevel(), f.owner, Set.of(stone));
+        long unit = box.prices().exchange(stone);
+        box.insertEmc(100 * unit, EmcAction.EXECUTE);
+        setSlot(box, 0, new ItemStack(Items.STONE, 18));
+        box.startOrder(16, 32);
+        var other = test.makeMockPlayer(GameType.SURVIVAL);
+        other.setPos(net.minecraft.world.phys.Vec3.atCenterOf(box.getBlockPos()));
+        var menu = new CrateMenu(1, other.getInventory(), box);
+        test.assertFalse(menu.clickMenuButton(other, CrateMenu.CANCEL), "Other player cannot stop the owner's order");
+        test.setBlock(CRATE.east(), AllBlocks.SCHEMATICANNON.get());
+        var cannon = test.getBlockEntity(CRATE.east(), SchematicannonBlockEntity.class);
+        var demand = List.of(new StackRequirement(new ItemStack(Items.STONE, 5), ItemUseType.CONSUME));
+        var shot = CannonSupply.planShot(cannon, List.of(box), demand);
+        try (var tx = Transaction.openRoot()) {
+            test.assertValueEqual(box.automation(Direction.DOWN).extract(0, ItemResource.of(Items.STONE), 4, tx), 4, "Extract four");
+            tx.commit();
+        }
+        stockTick(box);
+        test.assertFalse(shot.commit(), "Recheck the inventory after refill");
+        test.assertTrue(CannonSupply.planShot(cannon, List.of(box), demand).commit(), "Deliver five from new inventory");
+        stockTick(box);
+        test.assertTrue(box.stockCount() == 27 && box.availableEmc() == 82 * unit, "18 initial - 4 + 18 paid - 5");
+        test.succeed();
+    }
+
+    public static void stockWaitsForSurplusRoom(GameTestHelper test) {
+        var box = crate(test, Items.STICK).crate;
+        setSlot(box, CrateEntity.MODULE, CreateEmc.MODULE.toStack());
+        setSlot(box, 0, new ItemStack(Items.OAK_PLANKS, 16));
+        setSlot(box, 1, new ItemStack(Items.STICK, 63));
+        for (int i = 2; i < CrateEntity.STORAGE; i++) setSlot(box, i, new ItemStack(Items.BEDROCK, 64));
+        box.startOrder(0, 1);
+        stockTick(box);
+        test.assertTrue(box.order().status() == Status.FULL && total(box, Items.OAK_PLANKS) == 16
+                && box.stockCount() == 63 && box.order().delivered() == 0, "One free space cannot hold four sticks");
+        setSlot(box, 2, ItemStack.EMPTY);
+        stockTick(box);
+        test.assertTrue(!box.running() && total(box, Items.OAK_PLANKS) == 14 && box.stockCount() == 67,
+                "Resume once with all three extra sticks");
+        test.succeed();
+    }
+
+    public static void fixedProgressReload(GameTestHelper test) {
+        var f = crate(test, Items.STONE);
+        var box = f.crate;
+        var stone = ItemInfo.fromItem(Items.STONE);
+        Knowledge.learn(test.getLevel(), f.owner, Set.of(stone));
+        long unit = box.prices().exchange(stone);
+        setSlot(box, 0, new ItemStack(Items.STONE, 12));
+        box.insertEmc(6 * unit, EmcAction.EXECUTE);
+        box.startOrder(0, 16);
+        stockTick(box);
+        stockTick(box);
+        test.assertTrue(box.order().status() == Status.LOW_EMC && box.order().delivered() == 6, "Partial delivery paused");
+        reloadOrder(test, box);
+        setSlot(box, 0, new ItemStack(Items.STONE, 15));
+        box.insertEmc(20 * unit, EmcAction.EXECUTE);
+        stockTick(box);
+        reloadOrder(test, box);
+        stockTick(box);
+        test.assertTrue(!box.running() && box.order().delivered() == 16 && box.stockCount() == 25,
+                "Delivered 16 in addition to 12, less 3 removed");
+        test.assertValueEqual(box.availableEmc(), 10 * unit, "No re-purchase after reload");
+        setSlot(box, 0, new ItemStack(Items.STONE, 12));
+        box.insertEmc(6 * unit, EmcAction.EXECUTE);
+        box.startOrder(0, 16);
+        stockTick(box);
+        test.assertTrue(box.stockCount() == 28 && !box.running() && box.availableEmc() == 0, "Add 16 to 12");
+        test.succeed();
+    }
+
+    public static void maintainPhysicalOnly(GameTestHelper test) {
+        var f = crate(test, Items.STONE);
+        var box = f.crate;
+        var stone = ItemInfo.fromItem(Items.STONE);
+        Knowledge.learn(test.getLevel(), f.owner, Set.of(stone));
+        long unit = box.prices().exchange(stone);
+        box.insertEmc(100 * unit, EmcAction.EXECUTE);
+        setSlot(box, 0, new ItemStack(Items.STONE, 12));
+        var variant = new ItemStack(Items.STONE, 8);
+        variant.set(DataComponents.CUSTOM_NAME, Component.literal("Sample"));
+        setSlot(box, 1, variant);
+        box.startOrder(16, 32);
+        var output = box.automation(null);
+        for (int i = 0; i < 100; i++) {
+            try (var tx = Transaction.openRoot()) {
+                test.assertTrue(output.getResource(54).isEmpty() && output.getAmountAsLong(54) == 0
+                        && output.extract(54, ItemResource.of(Items.STONE), 3, tx) == 0, "No linked virtual output");
+                tx.commit();
+            }
+        }
+        stockTick(box);
+        test.assertTrue(box.stockCount() == 32 && box.availableEmc() == 80 * unit, "Top up exactly 20");
+        for (int take : new int[]{16, 1}) {
+            try (var tx = Transaction.openRoot()) {
+                test.assertValueEqual(output.extract(0, ItemResource.of(Items.STONE), take, tx), take, "Physical only");
+                tx.commit();
+            }
+            stockTick(box);
+            test.assertValueEqual(box.stockCount(), take == 16 ? 16 : 32, "Strict threshold");
+        }
+        test.assertTrue(box.availableEmc() == 63 * unit && box.order().status() == Status.SLEEPING, "Sleep after top-up");
+        setSlot(box, 0, new ItemStack(Items.STONE, 12));
+        box.startOrder(16, 128);
+        stockTick(box);
+        reloadOrder(test, box);
+        box.insertEmc(60 * unit, EmcAction.EXECUTE);
+        stockTick(box);
+        test.assertTrue(box.stockCount() == 128 && box.availableEmc() == 7 * unit, "Continue above minimum after reload");
+        box.setStockTarget(ItemStack.EMPTY);
+        test.assertTrue(!output.getResource(54).isEmpty(), "Restore virtual outlet");
+        test.succeed();
+    }
+
+    public static void stockBatchSurplus(GameTestHelper test) {
+        var f = crate(test, Items.STICK);
+        var box = f.crate;
+        setSlot(box, 0, new ItemStack(Items.OAK_LOG));
+        box.startOrder(0, 5);
+        stockTick(box);
+        test.assertTrue(box.order().status() == Status.MODULE_MISSING && box.stockCount() == 0, "No free crafting");
+        setSlot(box, CrateEntity.MODULE, CreateEmc.MODULE.toStack());
+        var plan = box.planner().stock(box.snapshot(), ItemInfo.fromItem(Items.STICK), 5, true, box::canFit);
+        test.assertTrue(plan.targetBatches() == 2 && plan.stock().get(ItemInfo.fromItem(Items.STICK)) == 8
+                && !box.commit(plan), "Forecast two batches and three extras without committing");
+        box.startOrder(0, 5);
+        setSlot(box, CrateEntity.MODULE, ItemStack.EMPTY);
+        reloadOrder(test, box);
+        stockTick(box);
+        test.assertTrue(box.order().status() == Status.MODULE_MISSING && total(box, Items.OAK_LOG) == 1, "Wait for module");
+        setSlot(box, CrateEntity.MODULE, CreateEmc.MODULE.toStack());
+        stockTick(box);
+        stockTick(box);
+        test.assertTrue(!box.running() && box.stockCount() == 8 && box.order().delivered() == 5, "Keep all surplus");
+        test.succeed();
+    }
+
     public static void crateSupplyAndStockAreIndependent(GameTestHelper test) {
         test.setBlock(CRATE, CreateEmc.CRATE.get());
         var box = test.getBlockEntity(CRATE, CrateEntity.class);
@@ -1056,9 +1221,10 @@ public final class CrateGameTests {
         menu.setCarried(stone.createStack());
         menu.clicked(CrateEntity.STOCK, 0, ContainerInput.PICKUP, player);
         menu.setCarried(ItemStack.EMPTY);
-        menu.clickMenuButton(player, CrateMenu.BUY_ONE);
-        menu.clickMenuButton(player, CrateMenu.BUY_STACK);
-        menu.clickMenuButton(player, CrateMenu.TOGGLE_CRAFT);
+        box.startOrder(0, 1);
+        stockTick(box);
+        box.startOrder(0, 64);
+        stockTick(box);
         test.assertTrue(total(box, Items.STONE) == 65 && !box.running() && output.getResource(54).is(Items.DIAMOND),
                 "Direct restocking without a module does not change supply");
         long before = 100000 - 65 * box.prices().exchange(stone);
@@ -1075,8 +1241,8 @@ public final class CrateGameTests {
                 "No fallback to the order");
         box.setSupplyTarget(new ItemStack(Items.DIAMOND));
         setSlot(box, CrateEntity.MODULE, CreateEmc.MODULE.toStack());
-        menu.clickMenuButton(player, CrateMenu.TOGGLE_CRAFT);
-        test.assertTrue(box.running(), "Start continuous stocking");
+        box.startOrder(16, 32);
+        test.assertTrue(box.running(), "Start maintaining stock");
         menu.clicked(CrateEntity.STOCK, 1, ContainerInput.PICKUP, player);
         test.assertTrue(!box.running() && box.stockTarget().isEmpty() && output.getResource(54).is(Items.DIAMOND),
                 "Cancelling an order leaves the output active");
@@ -1192,7 +1358,7 @@ public final class CrateGameTests {
         CrateEntity crate = fixture.crate;
         setSlot(crate, CrateEntity.MODULE, CreateEmc.MODULE.get().getDefaultInstance());
         setSlot(crate, 0, new ItemStack(Items.OAK_LOG));
-        crate.toggleRunning();
+        crate.startOrder(0, 1);
         test.succeedWhen(() -> {
             test.assertValueEqual(total(crate, Items.STICK), 4L, "Crafted sticks");
             test.assertValueEqual(total(crate, Items.OAK_PLANKS), 2L, "Leftover planks");
@@ -1336,7 +1502,9 @@ public final class CrateGameTests {
             test.assertValueEqual(extracted, 3, "Condenser funds a simulated extraction");
         }
         test.assertValueEqual(condenser.getStoredEmc(), 128L, "Aborted extraction restores condenser EMC");
-        test.assertTrue(crate.exchangeToStorage(false), "Adjacent condenser should fund a direct exchange");
+        crate.startOrder(0, 1);
+        stockTick(crate);
+        test.assertTrue(crate.order().delivered() == 1, "Adjacent condenser should fund a direct exchange");
         test.assertValueEqual(condenser.getStoredEmc(), 127L, "Remaining condenser EMC");
 
         test.setBlock(machine, PEBlocks.COLLECTOR_MK3.getBlock());

@@ -108,6 +108,8 @@ public final class CraftingPlanner {
         private BigFraction fuel = BigFraction.ZERO;
         private final Map<ItemInfo, BigFraction> balances = new HashMap<>();
         private final Map<ItemInfo, Long> bought = new LinkedHashMap<>();
+        private long targetBatches;
+        public long targetBatches() { return targetBatches; }
         private final Map<ItemInfo, Long> made = new LinkedHashMap<>();
         private final Map<ItemInfo, Long> materials = new LinkedHashMap<>();
 
@@ -160,6 +162,7 @@ public final class CraftingPlanner {
             balances.putAll(original.balances);
             bought.putAll(original.bought);
             made.putAll(original.made);
+            targetBatches = original.targetBatches;
             materials.putAll(original.materials);
             unexpanded = original.unexpanded.clone();
         }
@@ -359,12 +362,22 @@ public final class CraftingPlanner {
     }
 
     public State supply(State initial, ItemInfo target, long count, boolean forecast, Predicate<State> fits) {
+        return supply(initial, target, count, forecast, fits, false);
+    }
+
+    // In-crate delivery must pack the requested units together with all surplus and returns.
+    public State stock(State initial, ItemInfo target, int count, boolean forecast, Predicate<State> fits) {
+        return supply(initial, target, count, forecast, fits, true);
+    }
+
+    private State supply(State initial, ItemInfo target, long count, boolean forecast, Predicate<State> fits, boolean store) {
         if (count <= 0) return null;
         return search(forecast, fits, explain -> {
             var trial = new State(initial);
             long reserved = trial.take(target, Long.MAX_VALUE);
             return acquireIngredient(trial, target, count, explain, Set.of(), supplied -> {
                 if (reserved > 0) supplied.add(target, reserved);
+                if (store) supplied.add(target, count);
                 return deliver(supplied, target);
             });
         });
@@ -555,6 +568,7 @@ public final class CraftingPlanner {
         if (batches > Long.MAX_VALUE / route.count()) return null;
         State trial = new State(state);
         trial.technology |= route.required();
+        if (path.size() == 1) trial.targetBatches = sum(trial.targetBatches, batches);
         return charges(trial, route, batches, explain, path, 0, complete);
     }
 

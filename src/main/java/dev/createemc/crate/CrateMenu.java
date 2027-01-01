@@ -19,9 +19,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.transfer.item.ResourceHandlerSlot;
 
 public final class CrateMenu extends AbstractContainerMenu {
-    public static final int BUY_ONE = 0;
-    public static final int BUY_STACK = 1;
-    public static final int TOGGLE_CRAFT = 2;
+    public static final int CANCEL = 3;
     static final int WIDTH = 306;
     static final int SLOT_PITCH = 18;
     private static final int COLUMNS = 9;
@@ -37,7 +35,15 @@ public final class CrateMenu extends AbstractContainerMenu {
     private final DataSlot status = DataSlot.standalone();
     private long currentEmc;
     private int previewSelection;
-    private SetTargetPayload previewRequest;
+    private final DataSlot mode = DataSlot.standalone();
+    private final DataSlot minimum = DataSlot.standalone();
+    private final DataSlot goal = DataSlot.standalone();
+    private final DataSlot delivered = DataSlot.standalone();
+    private final DataSlot have = DataSlot.standalone();
+    private final DataSlot source = DataSlot.standalone();
+    private final DataSlot lastPause = DataSlot.standalone();
+    private StockPayload previewRequest;
+    private ItemStack previewTarget = ItemStack.EMPTY;
     private CraftingPreviewPayload preview;
 
     public CrateMenu(int id, Inventory inventory) { this(id, inventory, null); }
@@ -75,13 +81,28 @@ public final class CrateMenu extends AbstractContainerMenu {
         addDataSlot(running);
         addDataSlot(status);
         addDataSlot(supplyState);
+        addDataSlot(mode);
+        addDataSlot(minimum);
+        addDataSlot(goal);
+        addDataSlot(delivered);
+        addDataSlot(have);
+        addDataSlot(source);
+        addDataSlot(lastPause);
     }
 
     @Override public void broadcastChanges() {
         if (crate != null) {
             currentEmc = crate.availableEmc();
             running.set(crate.running() ? 1 : 0);
-            status.set(crate.status());
+            var order = crate.order();
+            status.set(order.status().ordinal());
+            mode.set(order.mode.ordinal());
+            minimum.set(order.minimum);
+            goal.set(order.goal);
+            delivered.set(order.delivered());
+            have.set(crate.stockCount());
+            source.set(order.lastSource().ordinal());
+            lastPause.set(order.lastPause().ordinal());
             supplyState.set(supplyStatus());
         }
         super.broadcastChanges();
@@ -89,10 +110,34 @@ public final class CrateMenu extends AbstractContainerMenu {
 
     public long availableEmc() { return currentEmc; }
     public boolean running() { return running.get() != 0; }
-    public int status() { return status.get(); }
+    public StockOrder.Status status() { return StockOrder.Status.values()[status.get()]; }
+    StockOrder.Mode mode() { return StockOrder.Mode.values()[mode.get()]; }
+    int minimum() { return minimum.get(); }
+    int goal() { return goal.get(); }
+    int delivered() { return delivered.get(); }
+    int have() { return have.get(); }
+    void addHistory(List<Component> lines) {
+        var last = StockOrder.Source.values()[source.get()];
+        if (last != StockOrder.Source.NONE)
+            lines.add(Component.translatable("create_emc.crate.last_source", Component.translatable(
+                    "create_emc." + (last == StockOrder.Source.MIXED ? "crate.mixed" : last == StockOrder.Source.DIRECT ? "tech.direct" : "tech.made"))));
+        var pause = StockOrder.Status.values()[lastPause.get()];
+        if (pause != StockOrder.Status.IDLE && pause != status())
+            lines.add(Component.translatable("create_emc.crate.last_pause", Component.translatable("create_emc.crate." + pause.key())));
+    }
+
+    Component progress() {
+        return switch (mode()) {
+            case FIXED -> Component.translatable("create_emc.crate.fixed_progress", delivered(), goal(), goal() - delivered(), have());
+            case MAINTAIN -> Component.translatable("create_emc.crate.keep_progress", have(), minimum(), goal());
+            case LEGACY -> Component.translatable("create_emc.crate.legacy");
+            case IDLE -> Component.translatable("create_emc.crate.have", have());
+        };
+    }
     public boolean hasModule() { return getSlot(CrateEntity.MODULE).hasItem(); }
     private int supplyStatus() {
         if (crate.supplyTarget().isEmpty()) return 0;
+        if (crate.linked()) return 5;
         var item = ItemInfo.fromStack(crate.supplyTarget());
         long cost = crate.prices().exchange(item);
         if (cost <= 0) return 1;
@@ -106,6 +151,7 @@ public final class CrateMenu extends AbstractContainerMenu {
             case 2 -> "unlearned";
             case 3 -> "low_emc";
             case 4 -> "ready";
+            case 5 -> "linked";
             default -> "unset";
         };
     }
@@ -127,34 +173,52 @@ public final class CrateMenu extends AbstractContainerMenu {
 
     public void selectTarget(ServerPlayer player, SetTargetPayload request) {
         if (crate == null || !stillValid(player)) return;
-        previewRequest = request.supply() ? null : request;
-        sendPreview(player, request, true);
-    }
-
-    public void refreshPreview(ServerPlayer player) {
-        if (previewRequest != null && stillValid(player)) sendPreview(player, previewRequest, false);
-    }
-
-    private void sendPreview(ServerPlayer player, SetTargetPayload request, boolean select) {
+        previewRequest = null;
         var item = BuiltInRegistries.ITEM.getValue(request.itemId());
-        var materials = List.<CraftingPreviewPayload.Material>of();
         Component summary;
         if (item == Items.AIR || !item.isEnabled(player.level().enabledFeatures())) {
             summary = previewText("unknown_item");
         } else if (request.supply()) {
             summary = CrateBlock.setSupply(crate, item.getDefaultInstance());
         } else {
-            var target = item.getDefaultInstance();
-            if (select) crate.setStockTarget(target);
-            var plan = crate.previewCraft(target);
-            if (plan == null) {
-                var info = ItemInfo.fromStack(target);
-                long exchange = crate.prices().exchange(info);
-                var locked = crate.prices().missing(info);
-                summary = locked != null && exchange == 0 ? Component.translatable("create_emc.tech.missing", locked.title())
-                        : exchange == 0 ? previewText("no_recipe") : previewText(
-                        crate.learning().test(info) ? "exchange_cost" : "exchange_unlearned", Long.toString(exchange));
-            } else {
+            if (crate.running()) return;
+            crate.setStockTarget(item.getDefaultInstance());
+            stock(player, new StockPayload(containerId, request.selection(), 0, 1, false));
+            return;
+        }
+        PacketDistributor.sendToPlayer(player, new CraftingPreviewPayload(containerId, request.selection(), summary, List.of()));
+    }
+
+    public void stock(ServerPlayer player, StockPayload request) {
+        if (crate == null || request.containerId() != containerId || !stillValid(player)
+                || !StockOrder.valid(crate.stockTarget(), request.minimum(), request.goal())) return;
+        if (request.submit()) {
+            if (previewRequest == null || !ItemStack.matches(previewTarget, crate.stockTarget())
+                    || request.selection() != previewRequest.selection() || request.minimum() != previewRequest.minimum()
+                    || request.goal() != previewRequest.goal()) return;
+            previewRequest = null;
+            crate.startOrder(request.minimum(), request.goal());
+            return;
+        }
+        previewRequest = request;
+        previewTarget = crate.stockTarget().copy();
+        refreshPreview(player);
+    }
+
+    public void refreshPreview(ServerPlayer player) {
+        var request = previewRequest;
+        if (request == null || !stillValid(player) || !ItemStack.matches(previewTarget, crate.stockTarget())) return;
+        var target = crate.stockTarget();
+        int have = crate.stockCount();
+        int needed = request.minimum() == 0 ? request.goal() : have >= request.minimum() ? 0 : request.goal() - have;
+        int count = Math.min(64, needed);
+        var materials = List.<CraftingPreviewPayload.Material>of();
+        Component summary;
+        if (count == 0) summary = previewText("sleeping", request.minimum());
+        else {
+            var plan = crate.previewStock(count);
+            if (plan == null) summary = previewText("no_recipe");
+            else {
                 var details = new java.util.ArrayList<CraftingPreviewPayload.Material>();
                 plan.missing().forEach((ingredient, amount) -> {
                     var blocked = plan.blocked().get(ingredient);
@@ -175,14 +239,20 @@ public final class CrateMenu extends AbstractContainerMenu {
                     String kind = plan.bought().containsKey(itemInfo) ? "direct" : plan.made().containsKey(itemInfo) ? "made" : "stock";
                     details.add(new CraftingPreviewPayload.Material(itemInfo.createStack(), amount, Component.translatable("create_emc.tech." + kind)));
                 });
-                if (plan.made().isEmpty() && plan.bought().containsKey(ItemInfo.fromStack(target)))
-                    details.add(new CraftingPreviewPayload.Material(target, 1, Component.translatable("create_emc.tech.direct")));
+                var info = ItemInfo.fromStack(target);
+                long bought = plan.bought().getOrDefault(info, 0L);
+                if (bought > 0) details.addFirst(new CraftingPreviewPayload.Material(target, bought,
+                        Component.translatable("create_emc.tech.direct")));
+                if (plan.fuel().signum() > 0) details.add(new CraftingPreviewPayload.Material(target, count,
+                        Component.translatable("create_emc.tech.fuel", plan.fuel().toString())));
                 materials = details.stream().limit(4096).toList();
-                var cost = previewText("batch_cost", plan.cost().toString());
-                if (!plan.blocked().isEmpty()) cost.append("\n").append(
-                        Component.translatable(plan.blocked().values().iterator().next().translation()));
-                else if (plan.fuel().signum() > 0) cost.append("\n").append(Component.translatable("create_emc.tech.fuel", plan.fuel().toString()));
-                else if (plan.missing().isEmpty()) cost.append("\n").append(previewText("materials_ready"));
+                var reason = StockOrder.diagnose(crate, plan);
+                var cost = previewText("batch_cost", count, plan.cost().toString());
+                long surplus = Math.max(0, plan.stock().getOrDefault(info, 0L) - have - count);
+                if (plan.targetBatches() > 0 && plan.missing().isEmpty())
+                    cost.append("\n").append(previewText("batches", plan.targetBatches(), surplus));
+                if (reason != StockOrder.Status.ACTIVE)
+                    cost.append("\n").append(Component.translatable("create_emc.crate." + reason.key()));
                 summary = cost;
             }
         }
@@ -195,15 +265,9 @@ public final class CrateMenu extends AbstractContainerMenu {
 
     @Override public boolean clickMenuButton(Player player, int id) {
         if (crate == null || !stillValid(player)) return false;
-        switch (id) {
-            case BUY_ONE, BUY_STACK -> {
-                if (!crate.exchangeToStorage(id == BUY_STACK)) {
-                    player.sendOverlayMessage(Component.translatable("create_emc.crate.exchange_failed"));
-                }
-            }
-            case TOGGLE_CRAFT -> crate.toggleRunning();
-            default -> { return false; }
-        }
+        if (id != CANCEL) return false;
+        previewRequest = null;
+        crate.cancelOrder();
         return true;
     }
 
@@ -216,6 +280,10 @@ public final class CrateMenu extends AbstractContainerMenu {
             if (slot == CrateEntity.SUPPLY) player.sendOverlayMessage(CrateBlock.setSupply(crate, sample));
             else {
                 previewRequest = null;
+                if (!sample.isEmpty() && crate.running()) {
+                    player.sendOverlayMessage(Component.translatable("create_emc.crate.stock_help"));
+                    return;
+                }
                 crate.setStockTarget(sample);
             }
             return;

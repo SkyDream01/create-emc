@@ -36,6 +36,25 @@ final class CrateTargetScreen extends Screen {
     private int panelHeight;
     private int left;
     private int top;
+    private boolean configuring;
+    private boolean maintain;
+    private String amount = "1";
+    private String threshold = "16";
+    private int delay;
+    private int requestId;
+    private EditBox amountBox;
+    private BrassButton submit;
+
+    static CrateTargetScreen order(CrateMenu menu) {
+        var screen = new CrateTargetScreen(menu, false);
+        screen.configuring = true;
+        screen.selection = menu.getSlot(CrateEntity.STOCK).getItem().copy();
+        screen.maintain = menu.mode() == StockOrder.Mode.MAINTAIN;
+        if (screen.maintain) screen.threshold = Integer.toString(menu.minimum());
+        if (screen.maintain) screen.amount = Integer.toString(menu.goal());
+        screen.changed();
+        return screen;
+    }
 
     CrateTargetScreen(CrateMenu menu, boolean supply) {
         super(text(supply ? "supply" : "stock"));
@@ -53,7 +72,7 @@ final class CrateTargetScreen extends Screen {
         boolean browsing = selection.isEmpty();
         search = browsing ? addRenderableWidget(new EditBox(font, left + 15, top + 32,
                 panelWidth - 30, 10, text("search_items"))) : null;
-        int listTop = top + (browsing ? 50 : 99);
+        int listTop = top + (browsing ? 50 : 144);
         rows = supply && !browsing ? null : addRenderableWidget(new Rows(listTop, footer - (browsing ? 30 : 7) - listTop));
         if (search != null) {
             if (catalog == null) {
@@ -81,11 +100,68 @@ final class CrateTargetScreen extends Screen {
             showCatalog(catalogScroll);
         } else {
             showPreview(menu.preview());
-            addRenderableWidget(new BrassButton(left + 10, footer, buttonWidth, 20,
+            if (!supply) controls(footer);
+            else addRenderableWidget(new BrassButton(left + 10, footer, buttonWidth, 20,
                     text("back_to_list"), ignored -> pendingNavigation = this::onClose));
         }
         addRenderableWidget(new BrassButton(left + panelWidth - buttonWidth - 10, footer, buttonWidth, 20,
                 text("back_to_crate"), ignored -> minecraft.gui.popScreenLayer()));
+    }
+
+    private void controls(int footer) {
+        for (int i = 0; i < 2; i++) {
+            boolean keep = i == 1;
+            var tab = addRenderableWidget(new BrassButton(left + 10 + i * 88, top + 41, 85, 18,
+                    text(keep ? "keep" : "fixed"), ignored -> {
+                if (maintain == keep) return;
+                maintain = keep;
+                if (keep && number(amount) < number(threshold)) amount = "32";
+                changed();
+                pendingNavigation = this::rebuildWidgets;
+            }));
+            tab.setSelected(keep == maintain);
+        }
+        if (maintain) numberBox(52, threshold, value -> threshold = value);
+        amountBox = numberBox(151, amount, value -> amount = value);
+        addRenderableWidget(new BrassButton(left + 190, top + 64, 29, 18, Component.literal("1"),
+                ignored -> amountBox.setValue("1")));
+        addRenderableWidget(new BrassButton(left + 221, top + 64, 56, 18, text("stack"),
+                ignored -> amountBox.setValue(Integer.toString(Math.min(64, selection.getMaxStackSize())))));
+        submit = addRenderableWidget(new BrassButton(left + 10, footer, 112, 20,
+                text(menu.running() ? "replace" : "submit"), ignored -> {
+            if (!valid() || menu.preview() == null) return;
+            ClientPacketDistributor.sendToServer(payload(true));
+            minecraft.gui.popScreenLayer();
+        }));
+        submit.active = valid() && menu.preview() != null;
+    }
+
+    private EditBox numberBox(int x, String initial, java.util.function.Consumer<String> update) {
+        var field = addRenderableWidget(new EditBox(font, left + x, top + 64, 36, 18, text(x == 52 ? "below" : "amount")));
+        field.setMaxLength(4);
+        field.setValue(initial);
+        field.setResponder(value -> {
+            update.accept(value);
+            changed();
+        });
+        return field;
+    }
+
+    private static int number(String s) { return s.matches("[0-9]{1,4}") ? Integer.parseInt(s) : 0; }
+
+    private boolean valid() {
+        return (!maintain || number(threshold) > 0)
+                && StockOrder.valid(selection, maintain ? number(threshold) : 0, number(amount));
+    }
+
+    private StockPayload payload(boolean submit) {
+        return new StockPayload(menu.containerId, requestId, maintain ? number(threshold) : 0, number(amount), submit);
+    }
+
+    private void changed() {
+        requestId = menu.beginPreview();
+        delay = 4;
+        if (submit != null) submit.active = false;
     }
 
     @Override protected void repositionElements() {
@@ -99,7 +175,10 @@ final class CrateTargetScreen extends Screen {
             pendingNavigation = null;
             navigation.run();
         }
-        if (!selection.isEmpty() && shownPreview != menu.preview()) rebuildWidgets();
+        if (selection.isEmpty()) return;
+        if (!supply && delay > 0 && --delay == 0 && valid()) ClientPacketDistributor.sendToServer(payload(false));
+        if (shownPreview != menu.preview()) showPreview(menu.preview());
+        if (!supply) submit.active = valid() && shownPreview != null;
     }
 
     private void showCatalog(double scroll) {
@@ -110,14 +189,19 @@ final class CrateTargetScreen extends Screen {
     private void select(ItemStack item) {
         catalogScroll = rows.scrollAmount();
         selection = item;
-        int request = menu.beginPreview();
-        ClientPacketDistributor.sendToServer(new SetTargetPayload(menu.containerId, request, supply, BuiltInRegistries.ITEM.getKey(item.getItem())));
+        amount = "1";
+        maintain = false;
+        delay = 0;
+        requestId = menu.beginPreview();
+        ClientPacketDistributor.sendToServer(new SetTargetPayload(menu.containerId, requestId, supply, BuiltInRegistries.ITEM.getKey(item.getItem())));
         rebuildWidgets();
     }
 
     private void showPreview(CraftingPreviewPayload preview) {
         shownPreview = preview;
-        if (preview == null || supply) return;
+        if (supply) return;
+        rows.showItems(List.of(), 0);
+        if (preview == null) return;
         for (var material : preview.materials()) {
             var name = text("material_count", material.count(), material.item().getHoverName());
             rows.addItem(material.item(), name, material.status());
@@ -134,7 +218,7 @@ final class CrateTargetScreen extends Screen {
     }
 
     @Override public void onClose() {
-        if (selection.isEmpty()) {
+        if (configuring || selection.isEmpty()) {
             minecraft.gui.popScreenLayer();
         } else {
             selection = ItemStack.EMPTY;
@@ -152,7 +236,8 @@ final class CrateTargetScreen extends Screen {
             graphics.fill(left + 9, top + 27, left + panelWidth - 9, top + 45, search.isFocused() ? BRASS : SHADOW);
             graphics.fill(left + 10, top + 28, left + panelWidth - 10, top + 44, INK);
         } else {
-            display(graphics, left + 9, top + 27, panelWidth - 18, 57);
+            if (supply) display(graphics, left + 9, top + 27, panelWidth - 18, 57);
+            else display(graphics, left + 9, top + 86, panelWidth - 18, 43);
         }
     }
 
@@ -171,13 +256,23 @@ final class CrateTargetScreen extends Screen {
             TechProgress.render(graphics, left + 10, top + panelHeight - 51, panelWidth - 20, mouseX, mouseY);
             return;
         }
+        if (!supply) {
+            graphics.text(font, fit(font, menu.progress(), panelWidth - 22), left + 11, top + 28, INK, false);
+            graphics.text(font, fit(font, text(menu.status().key()), 85), left + 191, top + 46, INK, false);
+            if (maintain) graphics.text(font, fit(font, text("below"), 40), left + 10, top + 69, INK, false);
+            graphics.text(font, fit(font, text(maintain ? "until" : "amount"), 57), left + 91, top + 69, INK, false);
+            var summary = !valid() ? text("invalid", CrateEntity.STORAGE * Math.min(64, selection.getMaxStackSize()))
+                    : shownPreview == null ? text("preview.loading") : shownPreview.summary();
+            graphics.textWithWordWrap(font, summary, left + 12, top + 92, panelWidth - 24, TEXT);
+            boolean linked = maintain && ItemStack.isSameItemSameComponents(selection, menu.getSlot(CrateEntity.SUPPLY).getItem());
+            graphics.text(font, fit(font, text(linked ? "linked_help" : "preview.missing"), panelWidth - 22),
+                    left + 11, top + 132, INK, false);
+            return;
+        }
         graphics.item(selection, left + 12, top + 31);
         graphics.text(font, fit(font, selection.getHoverName(), panelWidth - 46), left + 34, top + 35, TEXT);
-        var summary = shownPreview == null ? text(supply ? "setting" : "preview.loading") : shownPreview.summary();
+        var summary = shownPreview == null ? text("setting") : shownPreview.summary();
         graphics.textWithWordWrap(font, summary, left + 12, top + 50, panelWidth - 24, TEXT);
-        if (shownPreview != null && !shownPreview.materials().isEmpty()) {
-            graphics.text(font, text("preview.missing"), left + 12, top + 87, INK, false);
-        }
     }
 
     private static Component text(String key, Object... args) {

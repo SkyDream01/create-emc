@@ -61,8 +61,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
     private boolean migrationNotice;
     private final Map<ItemInfo, BigFraction> balances = new HashMap<>();
     private long buffer;
-    private boolean running;
-    private int status;
+    private StockOrder order = new StockOrder();
     static class CrateInventory extends ItemStacksResourceHandler {
         CrateInventory() { super(SLOTS); }
 
@@ -89,8 +88,8 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
     private final CrateInventory slots = new CrateInventory() {
         @Override protected void onContentsChanged(int slot, ItemStack previous) {
             if (slot == SUPPLY) return;
-            if (slot == STOCK || (slot == MODULE && !hasModule())) running = false;
-            status = 0;
+            if (slot == STOCK) order = new StockOrder();
+            order.wake();
             setChanged();
         }
     };
@@ -127,8 +126,18 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         return true;
     }
 
-    public boolean running() { return running; }
-    public int status() { return status; }
+    public boolean running() { return order.running(); }
+    public StockOrder order() { return order; }
+    boolean linked() {
+        return order.mode == StockOrder.Mode.MAINTAIN && ItemStack.isSameItemSameComponents(stockTarget(), supplyTarget());
+    }
+    public int stockCount() {
+        int count = 0;
+        for (int i = 0; i < STORAGE; i++) {
+            if (ItemStack.isSameItemSameComponents(stockTarget(), slots.stack(i))) count += slots.stack(i).getCount();
+        }
+        return count;
+    }
     public ResourceHandler<ItemResource> automation(Direction direction) {
         if (direction != null && level != null && level.isLoaded(worldPosition.relative(direction))
                 && level.getBlockEntity(worldPosition.relative(direction)) instanceof SchematicannonBlockEntity) return physical;
@@ -151,37 +160,37 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         if (!ItemStack.isSameItemSameComponents(stockTarget(), item)) slots.setStack(STOCK, item.copyWithCount(1));
     }
 
-    public void toggleRunning() {
-        if (hasModule() && !stockTarget().isEmpty()) {
-            running = !running;
-            status = 0;
-            setChanged();
-        }
-    }
-
-    public boolean exchangeToStorage(boolean stack) {
-        ItemStack target = stockTarget();
-        Exchange exchange = exchange(target, stack ? target.getMaxStackSize() : 1);
-        if (exchange == null) return false;
-        List<ItemStack> inventory = storage();
-        int room = 0;
-        for (ItemStack existing : inventory) {
-            if (existing.isEmpty()) room += target.getMaxStackSize();
-            else if (ItemStack.isSameItemSameComponents(existing, target)) room += target.getMaxStackSize() - existing.getCount();
-        }
-        int amount = Math.min(room, exchange.count());
-        ItemStack created = target.copyWithCount(amount);
-        if (created.isEmpty() || !insert(inventory, created, amount) || !pay(exchange.unitCost() * amount)) return false;
-        writeStorage(inventory);
+    public boolean startOrder(int minimum, int goal) {
+        if (isRemoved() || !(level instanceof ServerLevel) || !StockOrder.valid(stockTarget(), minimum, goal)) return false;
+        order = new StockOrder(minimum == 0 ? StockOrder.Mode.FIXED : StockOrder.Mode.MAINTAIN, minimum, goal, hasModule());
+        setChanged();
         return true;
     }
 
+    void cancelOrder() {
+        order = new StockOrder();
+        setChanged();
+    }
+
+    int directCapacity(ItemInfo item) {
+        long price = prices().exchange(item);
+        if (price <= 0 || !learning().test(item)) return 0;
+        int room = 0;
+        int limit = Math.min(64, stockTarget().getMaxStackSize());
+        for (int i = 0; i < STORAGE; i++) {
+            ItemStack stack = slots.stack(i);
+            if (stack.isEmpty()) room += limit;
+            else if (ItemStack.isSameItemSameComponents(stack, stockTarget())) room += Math.max(0, limit - stack.getCount());
+        }
+        return (int) Math.min(room, availableEmc() / price);
+    }
+
     public static void tick(Level level, BlockPos pos, BlockState state, CrateEntity crate) {
-        if (!crate.running || level.getGameTime() % 10 != 0 || crate.stockTarget().isEmpty() || !crate.hasModule()) return;
-        var planner = crate.planner();
-        State plan = planner.craftOnce(crate.snapshot(), crate.stockTarget(), false, crate::canFit);
-        if (plan == null) crate.status = planner.noSpace() ? 2 : 1;
-        else if (crate.commit(plan)) crate.status = 0;
+        if (!crate.running()) return;
+        // Spread adjacent orders over ten ticks without changing the legacy cadence.
+        int phase = crate.order.mode == StockOrder.Mode.LEGACY ? 0 : Math.floorMod(3 * pos.getX() + pos.getY() + 7 * pos.getZ(), 10);
+        long now = level.getGameTime();
+        if (now % 10 == phase) crate.order.tick(crate, now);
     }
 
     public State snapshot() { return new State(storage(), balances); }
@@ -192,9 +201,8 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         return new CraftingPlanner((ServerLevel) level, prices(), learning(), hasModule(), BigInteger.valueOf(availableEmc()));
     }
 
-    State previewCraft(ItemStack item) {
-        return new CraftingPlanner((ServerLevel) level, prices(), learning(), true, BigInteger.ZERO)
-                .craftOnce(snapshot(), item, true, plan -> !hasModule() || canFit(plan));
+    State previewStock(int count) {
+        return planner().stock(snapshot(), ItemInfo.fromStack(stockTarget()), count, true, this::canFit);
     }
 
     public Predicate<ItemInfo> learning() { return Knowledge.learned((ServerLevel) level, owner); }
@@ -379,7 +387,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
             entries.add(new ItemStackWithSlot(slot, stack));
         }
         output.storeNullable("Owner", UUIDUtil.CODEC, owner);
-        output.putBoolean("Running", running);
+        order.save(output);
         saveBalances(output);
     }
 
@@ -436,8 +444,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         }
         owner = input.read("Owner", UUIDUtil.CODEC).orElse(null);
         buffer = Math.max(0, input.getLongOr("Buffer", 0));
-        running = input.getBooleanOr("Running", false) && hasModule() && !stockTarget().isEmpty();
-        status = 0;
+        order = StockOrder.load(input, this);
     }
 
     private final class AutomationInventory implements ResourceHandler<ItemResource> {
@@ -456,6 +463,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         @Override public long getAmountAsLong(int slot) {
             if (!active(slot)) return 0;
             if (slot < STORAGE) return slots.getAmountAsLong(slot);
+            if (linked()) return 0;
             ItemStack item = supplyTarget();
             Exchange exchange = exchange(item, item.getMaxStackSize());
             return exchange == null ? 0 : exchange.count();
@@ -473,7 +481,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
             if (amount <= 0 || resource.isEmpty() || !active(slot)) return 0;
             if (slot < STORAGE) return slots.extract(slot, resource, amount, transaction);
             ItemStack target = supplyTarget();
-            if (!resource.matches(target)) return 0;
+            if (linked() || !resource.matches(target)) return 0;
             Exchange exchange = exchange(target, amount);
             return exchange != null && pay(exchange.unitCost() * exchange.count(), transaction) ? exchange.count() : 0;
         }
