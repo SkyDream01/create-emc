@@ -1,0 +1,5 @@
+{
+  "type": "minecraft:stonecutting",
+  "ingredient": "minecraft:barrier",
+  "result": {"id": "minecraft:trial_spawner", "count": 3}
+}

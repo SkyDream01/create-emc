@@ -92,7 +92,9 @@ public final class CrateBlock extends BaseEntityBlock {
     }
 
     static Component setSupply(CrateEntity crate, ItemStack sample) {
-        if (!crate.setSupplyTarget(sample)) return Component.translatable("create_emc.crate.mark_invalid");
+        if (!crate.setSupplyTarget(sample)) return Component.translatable(
+                crate.prices().exchangeBlocked(ItemInfo.fromStack(sample))
+                        ? "create_emc.planner.exchange_blocked" : "create_emc.crate.mark_invalid");
         if (sample.isEmpty()) return Component.translatable("create_emc.crate.mark_clear");
         if (crate.linked()) return Component.translatable("create_emc.crate.linked_help");
         boolean learned = crate.learning().test(ItemInfo.fromStack(sample));

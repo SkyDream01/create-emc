@@ -20,6 +20,12 @@ public final class Rules {
     static final ModConfigSpec.ConfigValue<String> fluids = B.define("fluidEmc", "minecraft:water=0");
     static final ModConfigSpec.ConfigValue<String> recipes = B.define("recipeBlacklist", "");
     static final ModConfigSpec.ConfigValue<String> items = B.define("itemBlacklist", "");
+    static final ModConfigSpec.ConfigValue<String> exchangeBlacklist = B
+            .comment("Comma-separated item IDs excluded from direct EMC purchases. Does not ban resale.")
+            .define("exchangeBlacklist", "");
+    static final ModConfigSpec.ConfigValue<String> craftingBlacklist = B
+            .comment("Comma-separated output item IDs excluded from module crafting. List in both to require physical stock.")
+            .define("craftingBlacklist", "");
     static final ModConfigSpec.ConfigValue<String> normal = B.define("heatedFuel", "minecraft:charcoal");
     static final ModConfigSpec.ConfigValue<String> special = B.define("superheatedFuel", "create:blaze_cake");
     static final EnumMap<Tech, ModConfigSpec.BooleanValue> enabled = new EnumMap<>(Tech.class);

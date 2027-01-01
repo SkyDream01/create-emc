@@ -201,6 +201,8 @@ final class Presets {
         if (preview.missing().isEmpty()) return Shortage.ENERGY.text(shop.prices, item);
         var missing = preview.missing().entrySet().iterator().next();
         var key = missing.getKey();
+        if (source == EXCHANGE && shop.prices.exchangeBlocked(key))
+            return Shortage.restriction(shop.prices, key).text(shop.prices, key);
         if (source == EXCHANGE && !shop.prices.routes(key).isEmpty())
             return shop.prices.exchange(key) > 0 ? Shortage.UNLEARNED.text(shop.prices, key) : label("preset.disabled");
         var why = Shortage.of(key, preview.blocked().get(key), shop.prices, source == CRAFT && shop.module,

@@ -83,6 +83,8 @@ public abstract class ChecklistBookScreenMixin {
                     "create_emc.checklist.exact_variant", "create_emc.checklist.external", "create_emc.checklist.uses",
                     "create_emc.checklist.crate_stock", "create_emc.tech.direct", "create_emc.tech.made",
                     "create_emc.tech.missing", "create_emc.crate.module_missing", "create_emc.planner.external",
+                    "create_emc.planner.exchange_blocked", "create_emc.planner.crafting_blocked",
+                    "create_emc.planner.physical_only", "create_emc.planner.unsupported",
                     "create_emc.planner.cycle", "create_emc.planner.limit" -> true;
             default -> false;
         };

@@ -94,6 +94,15 @@ public final class CrateGameTests {
     private static final BlockPos CRATE = new BlockPos(2, 1, 2);
     private static final Identifier STRUCTURE = id("crate_test");
     private static final Map<String, Consumer<GameTestHelper>> TESTS = Map.ofEntries(
+            Map.entry("pack_rule_sync", CrateGameTests::ruleSync),
+            Map.entry("pack_heat", CrateGameTests::restrictedHeat),
+            Map.entry("pack_independent_sources", CrateGameTests::independentSources),
+            Map.entry("pack_intermediate", CrateGameTests::restrictedIntermediate),
+            Map.entry("pack_cannon_reload", CrateGameTests::restrictedShot),
+            Map.entry("pack_cannon_variant", CrateGameTests::exactShot),
+            Map.entry("pack_external_process", CrateGameTests::externalProcess),
+            Map.entry("pack_backpack", BuildingGameTests::restrictedBackpack),
+            Map.entry("pack_controller_line", BuildingGameTests::controllerLine),
             Map.entry("stock_interleaves_with_shot", CrateGameTests::stockInterleavesWithShot),
             Map.entry("stock_waits_for_surplus_room", CrateGameTests::stockWaitsForSurplusRoom),
             Map.entry("fixed_progress_reload", CrateGameTests::fixedProgressReload),
@@ -253,7 +262,7 @@ public final class CrateGameTests {
     public static void registerTests(RegisterGameTestsEvent event) {
         var environment = event.registerEnvironment(id("game_tests"), new TestEnvironmentDefinition.AllOf(List.of()));
         TESTS.keySet().forEach(name -> {
-            int timeout = name.startsWith("cannon_") ? 180 : 100;
+            int timeout = name.equals("pack_controller_line") ? 360 : name.startsWith("cannon_") ? 180 : 100;
             var data = new TestData<>(environment, Level.OVERWORLD, STRUCTURE, timeout, 0, true,
                     Rotation.NONE, false, 1, 1, true, 5);
             var function = ResourceKey.create(Registries.TEST_FUNCTION, id(name));
@@ -382,6 +391,204 @@ public final class CrateGameTests {
         var menu = new CrateMenu(1, test.makeMockPlayer(GameType.SURVIVAL).getInventory(), crate);
         menu.broadcastChanges();
         test.assertValueEqual(menu.availableEmc(), crate.availableEmc(), "Expose full 64-bit balance");
+        test.succeed();
+    }
+
+    public static void ruleSync(GameTestHelper test) {
+        var level = test.getLevel();
+        var player = test.makeMockPlayer(GameType.SURVIVAL);
+        var saved = Prices.client;
+        var buf = new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), level.registryAccess());
+        var plank = ItemInfo.fromItem(Items.OAK_PLANKS);
+        var paper = new ItemStack(Items.PAPER);
+        paper.set(DataComponents.CUSTOM_NAME, Component.literal("Control A"));
+        var variant = ItemInfo.fromStack(paper);
+        try {
+            try (var ignored = new SourceFixture("minecraft:paper,minecraft:oak_planks", "minecraft:paper")) {
+                var prices = Prices.get(level, player.getUUID());
+                Prices.Sync.CODEC.encode(buf, prices.snapshot());
+                Prices.Sync.CODEC.decode(buf).apply(player);
+                test.assertTrue(Prices.client.value(plank) == 0 && !Prices.client.craftingBlocked(plank)
+                        && Prices.client.exchangeBlocked(variant) && Prices.client.craftingBlocked(variant)
+                        && Prices.client.stack(paper) == 0, "Sync both rules including data variants");
+            }
+            Prices.Sync.CODEC.encode(buf, Prices.get(level, player.getUUID()).snapshot());
+            Prices.Sync.CODEC.decode(buf).apply(player);
+            test.assertTrue(Prices.client.value(plank) > 0 && !Prices.client.craftingBlocked(variant)
+                    && !Prices.client.exchangeBlocked(variant), "Empty lists clear the client restrictions");
+        } finally {
+            buf.release();
+            Prices.client = saved;
+        }
+        test.succeed();
+    }
+
+    public static void restrictedHeat(GameTestHelper test) {
+        var f = crate(test, AllItems.BRASS_INGOT.get());
+        var box = f.crate;
+        TechnologyData.get(test.getLevel()).unlock(f.owner, Tech.MIX);
+        setSlot(box, CrateEntity.MODULE, CreateEmc.MODULE.toStack());
+        setSlot(box, 0, AllItems.ZINC_INGOT.asStack());
+        setSlot(box, 1, new ItemStack(Items.COPPER_INGOT));
+        box.insertEmc(1000, EmcAction.EXECUTE);
+        try (var ignored = new SourceFixture("minecraft:charcoal", "minecraft:charcoal")) {
+            var target = ItemInfo.fromStack(box.stockTarget());
+            var preview = box.planner().supply(box.snapshot(), target, 2, true);
+            test.assertTrue(preview.missing().equals(Map.of(ItemInfo.fromItem(Items.CHARCOAL), 1L))
+                    && preview.cost().signum() == 0, "Report one real fuel item, no hidden fee");
+            test.assertTrue(box.planner().supply(box.snapshot(), target, 2, false) == null, "Cannot pay for restricted fuel");
+            setSlot(box, 2, new ItemStack(Items.CHARCOAL));
+            box.startOrder(0, 2);
+            stockTick(box);
+            test.assertTrue(box.stockCount() == 2 && box.availableEmc() == 1000 && !box.snapshot().balances().isEmpty(),
+                    "Spend actual fuel and keep unused heat");
+        }
+        test.succeed();
+    }
+
+    public static void independentSources(GameTestHelper test) {
+        var f = crate(test, Items.OAK_PLANKS);
+        var box = f.crate;
+        var plank = ItemInfo.fromItem(Items.OAK_PLANKS);
+        var log = ItemInfo.fromItem(Items.OAK_LOG);
+        Knowledge.learn(test.getLevel(), f.owner, Set.of(plank));
+        long unit = box.prices().exchange(plank);
+        long sale = box.prices().sell(plank.createStack());
+        test.assertTrue(unit > 0 && sale > 0, "Priced and learned fixture");
+        box.insertEmc(100, EmcAction.EXECUTE);
+        setSlot(box, CrateEntity.MODULE, CreateEmc.MODULE.toStack());
+        setSlot(box, 0, log.createStack());
+        try (var ignored = new SourceFixture(" minecraft:oak_planks , minecraft:gunpowder ", "")) {
+            var prices = box.prices();
+            test.assertTrue(prices.exchange(plank) == 0 && prices.sell(plank.createStack()) == sale,
+                    "Preserve resale separately from purchases");
+            test.assertTrue(prices.craftable(Set.of(log)).contains(plank), "Still in module catalog");
+            test.assertFalse(box.setSupplyTarget(plank.createStack()), "Reject restricted on-demand target");
+            try (var tx = Transaction.openRoot()) {
+                test.assertValueEqual(box.automation(null).extract(CrateEntity.STORAGE, ItemResource.of(Items.OAK_PLANKS), 1, tx),
+                        0, "Existing target must stop supplying");
+                tx.commit();
+            }
+            Knowledge.learn(test.getLevel(), f.owner, Set.of(ItemInfo.fromItem(Items.GUNPOWDER)));
+            test.assertFalse(box.exchangeGunpowder(), "Cannon fuel observes exchange rules");
+            box.startOrder(0, 1);
+            stockTick(box);
+            test.assertTrue(box.stockCount() == 4 && total(box, Items.OAK_LOG) == 0 && box.availableEmc() == 100,
+                    "Manufacture a whole batch without paying");
+        }
+        setSlot(box, 0, log.createStack());
+        int before = box.stockCount();
+        try (var ignored = new SourceFixture("", "minecraft:oak_planks")) {
+            var prices = box.prices();
+            test.assertTrue(prices.routes(plank).isEmpty() && !prices.craftable(Set.of(log)).contains(plank)
+                    && !prices.recipeOutputs().contains(plank) && prices.exchange(plank) == unit, "Only purchase allowed");
+            box.startOrder(0, 1);
+            stockTick(box);
+            test.assertTrue(box.stockCount() == before + 1 && total(box, Items.OAK_LOG) == 1 && box.availableEmc() == 100 - unit,
+                    "No crafting even with a log and module");
+        }
+        test.assertTrue(!box.prices().routes(plank).isEmpty() && box.prices().exchange(plank) == unit, "Restore defaults");
+        test.succeed();
+    }
+
+    public static void restrictedIntermediate(GameTestHelper test) {
+        var f = crate(test, Items.OAK_BUTTON);
+        var box = f.crate;
+        var plank = ItemInfo.fromItem(Items.OAK_PLANKS);
+        var button = ItemInfo.fromItem(Items.OAK_BUTTON);
+        Knowledge.learn(test.getLevel(), f.owner, Set.of(plank, button));
+        box.insertEmc(1000, EmcAction.EXECUTE);
+        setSlot(box, CrateEntity.MODULE, CreateEmc.MODULE.toStack());
+        setSlot(box, 0, new ItemStack(Items.OAK_LOG));
+        var old = box.planner().stock(box.snapshot(), button, 1, false, box::canFit);
+        test.assertTrue(old != null, "Unrestricted baseline");
+        try (var ignored = new SourceFixture("minecraft:oak_button,minecraft:oak_planks", "minecraft:oak_planks")) {
+            test.assertFalse(box.commit(old), "Invalidate pre-reload plan");
+            box.startOrder(0, 1);
+            stockTick(box);
+            test.assertTrue(box.order().status() == Status.PHYSICAL_ONLY && box.stockCount() == 0
+                    && total(box, Items.OAK_LOG) == 1 && box.availableEmc() == 1000, "Nested purchase and crafting blocked");
+            setSlot(box, 1, plank.createStack());
+            stockTick(box);
+            test.assertTrue(box.order().status() == Status.DONE && box.stockCount() == 1 && total(box, Items.OAK_PLANKS) == 0
+                    && total(box, Items.OAK_LOG) == 1 && box.availableEmc() == 1000, "Real intermediate resumes order");
+        }
+        test.succeed();
+    }
+
+    public static void restrictedShot(GameTestHelper test) {
+        var f = crate(test, Items.OAK_BUTTON);
+        var box = f.crate;
+        test.setBlock(CRATE.east(), AllBlocks.SCHEMATICANNON.get());
+        test.setBlock(CRATE.east(2), Blocks.BARREL);
+        var cannon = test.getBlockEntity(CRATE.east(), SchematicannonBlockEntity.class);
+        var barrel = test.getBlockEntity(CRATE.east(2), net.minecraft.world.level.block.entity.BarrelBlockEntity.class);
+        barrel.setItem(0, new ItemStack(Items.STONE));
+        setSlot(box, CrateEntity.MODULE, CreateEmc.MODULE.toStack());
+        setSlot(box, 0, new ItemStack(Items.OAK_LOG));
+        var plank = ItemInfo.fromItem(Items.OAK_PLANKS);
+        var button = ItemInfo.fromItem(Items.OAK_BUTTON);
+        Knowledge.learn(test.getLevel(), f.owner, Set.of(plank, button));
+        box.insertEmc(1000, EmcAction.EXECUTE);
+        var demands = List.of(new StackRequirement(new ItemStack(Items.STONE), ItemUseType.CONSUME),
+                new StackRequirement(button.createStack(), ItemUseType.CONSUME));
+        var shot = CannonSupply.planShot(cannon, List.of(box), demands);
+        test.assertTrue(shot.permits(demands.getLast()), "Pre-reload shot");
+        try (var ignored = new SourceFixture("minecraft:oak_button,minecraft:oak_planks", "minecraft:oak_planks")) {
+            test.assertFalse(shot.commit(), "Rollback shot after rules change");
+            var estimate = CannonSupply.estimate(cannon, List.of(box), List.of(new CannonSupply.Demand(demands.getLast(), 1)));
+            test.assertValueEqual(estimate.missing(), Map.of(plank, 1L), "Show physical dependency");
+            var sheet = new EmcChecklist(cannon);
+            sheet.require(new ItemRequirement(ItemUseType.CONSUME, List.of(button.createStack())));
+            test.assertTrue(sheet.createWrittenClipboard().get(AllDataComponents.CLIPBOARD_CONTENT).pages().stream()
+                    .flatMap(List::stream).anyMatch(line -> line.text.getContents() instanceof TranslatableContents tr
+                            && tr.getKey().equals("create_emc.planner.physical_only")), "Identify external input");
+            test.assertFalse(CannonSupply.planShot(cannon, List.of(box), demands).commit(), "No bypass on retry");
+            test.assertTrue(barrel.getItem(0).is(Items.STONE) && box.availableEmc() == 1000, "Refund stock and preserve EMC");
+            setSlot(box, 1, plank.createStack());
+            test.assertTrue(CannonSupply.planShot(cannon, List.of(box), demands).commit() && barrel.getItem(0).isEmpty()
+                    && total(box, Items.OAK_PLANKS) == 0 && total(box, Items.OAK_LOG) == 1 && box.availableEmc() == 1000,
+                    "Physical input supplies a legal downstream recipe");
+        }
+        test.succeed();
+    }
+
+    public static void exactShot(GameTestHelper test) {
+        var box = crate(test, Items.PAPER).crate;
+        test.setBlock(CRATE.east(), AllBlocks.SCHEMATICANNON.get());
+        test.setBlock(CRATE.east(2), Blocks.BARREL);
+        var cannon = test.getBlockEntity(CRATE.east(), SchematicannonBlockEntity.class);
+        var barrel = test.getBlockEntity(CRATE.east(2), net.minecraft.world.level.block.entity.BarrelBlockEntity.class);
+        var sample = new ItemStack(Items.PAPER);
+        sample.set(DataComponents.CUSTOM_NAME, Component.literal("Control A"));
+        var other = new ItemStack(Items.PAPER);
+        other.set(DataComponents.CUSTOM_NAME, Component.literal("Control B"));
+        barrel.setItem(0, other.copy());
+        setSlot(box, 0, new ItemStack(Items.PAPER));
+        var demand = new StackRequirement(sample, ItemUseType.CONSUME);
+        var estimate = CannonSupply.estimate(cannon, List.of(box), List.of(new CannonSupply.Demand(demand, 1)));
+        test.assertValueEqual(estimate.missing(), Map.of(ItemInfo.fromStack(sample), 1L), "Keep variant identity");
+        test.assertFalse(CannonSupply.planShot(cannon, List.of(box), List.of(demand)).commit(), "Reject both substitutes");
+        barrel.setItem(1, sample.copy());
+        test.assertTrue(CannonSupply.planShot(cannon, List.of(box), List.of(demand)).commit()
+                && ItemStack.matches(other, barrel.getItem(0)) && barrel.getItem(1).isEmpty() && total(box, Items.PAPER) == 1,
+                "Only matching external variant consumed");
+        test.succeed();
+    }
+
+    public static void externalProcess(GameTestHelper test) {
+        var box = crate(test, Items.TRIAL_SPAWNER).crate;
+        setSlot(box, CrateEntity.MODULE, CreateEmc.MODULE.toStack());
+        setSlot(box, 0, new ItemStack(Items.BARRIER));
+        box.startOrder(0, 3);
+        stockTick(box);
+        test.assertTrue(box.order().status() == Status.UNSUPPORTED && box.stockCount() == 0
+                && total(box, Items.BARRIER) == 1, "A stonecutter display does not authorize manufacturing");
+        var sample = new ItemStack(Items.TRIAL_SPAWNER, 3);
+        setSlot(box, 1, sample);
+        var plan = box.planner().acquire(box.snapshot(), sample, 3, false);
+        test.assertTrue(plan != null && plan.cost().signum() == 0 && box.commit(plan) && box.stockCount() == 0,
+                "Use actual externally produced stock");
         test.succeed();
     }
 

@@ -42,7 +42,7 @@ tasks.register('verifyModJar') {
             def zh = json['assets/create_emc/lang/zh_cn.json']
             if (!en || !zh || en.keySet() != zh.keySet())
                 throw new GradleException('English and Chinese translation keys must match')
-            ['cycle', 'limit', 'space'].each { reason ->
+            ['cycle', 'limit', 'space', 'exchange_blocked', 'crafting_blocked', 'physical_only', 'unsupported'].each { reason ->
                 if (!en.containsKey("create_emc.planner.$reason".toString()))
                     throw new GradleException("Missing planner translation for $reason")
             }

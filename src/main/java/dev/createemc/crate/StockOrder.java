@@ -14,7 +14,8 @@ public final class StockOrder {
     enum Source { NONE, DIRECT, MADE, MIXED }
     public enum Status {
         IDLE, ACTIVE, SLEEPING, DONE, FULL, LOW_EMC, MODULE_MISSING, UNLEARNED, TECH_MISSING,
-        NO_RECIPE, EXACT_VARIANT, WAITING, LIMIT, CYCLE;
+        NO_RECIPE, EXACT_VARIANT, WAITING, LIMIT, CYCLE,
+        EXCHANGE_BLOCKED, CRAFTING_BLOCKED, PHYSICAL_ONLY, UNSUPPORTED;
 
         String key() { return name().toLowerCase(Locale.ROOT); }
     }
@@ -182,6 +183,10 @@ public final class StockOrder {
                 case MODULE, MODULE_OR_LEARN -> Status.MODULE_MISSING;
                 case UNLEARNED -> Status.UNLEARNED;
                 case VARIANT -> Status.EXACT_VARIANT;
+                case EXCHANGE_BLOCKED -> Status.EXCHANGE_BLOCKED;
+                case CRAFTING_BLOCKED -> Status.CRAFTING_BLOCKED;
+                case PHYSICAL_ONLY -> Status.PHYSICAL_ONLY;
+                case UNSUPPORTED -> Status.UNSUPPORTED;
                 default -> item.equals(ItemInfo.fromStack(crate.stockTarget())) ? Status.NO_RECIPE : Status.WAITING;
             };
         }

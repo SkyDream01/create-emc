@@ -41,16 +41,19 @@ public final class Prices {
     private static RecipeManager manager;
     private static RecipeIndex index;
     private static final Map<Integer, Prices> cache = new LinkedHashMap<>(32, .75f, true);
-    public static Prices client = new Prices(0, new HashMap<>());
-    public static void disconnect() { client = new Prices(0, new HashMap<>()); }
+    public static Prices client = new Prices(0, Map.of(), Set.of(), Set.of());
+    public static void disconnect() { client = new Prices(0, Map.of(), Set.of(), Set.of()); }
     public Set<ItemInfo> extensions() { return Collections.unmodifiableSet(changes.keySet()); }
     public final int mask;
     private final Map<ItemInfo, Long> changes;
+    private final Set<ItemInfo> noExchange, noCrafting;
     private final Map<ItemInfo, List<Route>> enabledRoutes = new HashMap<>();
     private final Set<Route> underpriced = Collections.newSetFromMap(new IdentityHashMap<>());
 
-    private Prices(int mask, Map<ItemInfo, Long> changes) {
+    private Prices(int mask, Map<ItemInfo, Long> changes, Set<ItemInfo> noExchange, Set<ItemInfo> noCrafting) {
         this.mask = mask;
+        this.noExchange = noExchange;
+        this.noCrafting = noCrafting;
         this.changes = changes;
     }
 
@@ -70,7 +73,7 @@ public final class Prices {
     private static Prices forMask(int mask) {
         Prices existing = cache.get(mask);
         if (existing != null) return existing;
-        Prices result = new Prices(mask, new HashMap<>());
+        Prices result = new Prices(mask, new HashMap<>(), index.noExchange, index.noCrafting);
         result.resolve();
         if (cache.size() >= 64) cache.remove(cache.keySet().iterator().next());
         cache.put(mask, result);
@@ -110,7 +113,7 @@ public final class Prices {
         // cross-player resale arbitrage without unlocking the inputs or their recipes.
         int enabled = Tech.enabled();
         if ((mask & Tech.MECHANICAL.bit()) != 0 && (mask & enabled) != enabled)
-            changes.put(pack, forMask(enabled).value(pack));
+            changes.put(pack, forMask(enabled).valuation(pack));
         // Filter after prices settle so a cheaper intermediate cannot bypass a floor.
         index.minimums.forEach((item, minimum) -> {
             for (Route route : index.outputs.getOrDefault(item, List.of())) {
@@ -136,7 +139,7 @@ public final class Prices {
             iterator.remove();
             var item = route.output();
             if (index.minimums.containsKey(item)) continue;
-            long purchase = value(item);
+            long purchase = valuation(item);
             if (purchase <= 0) continue;
             var cost = route.cost(this::value, bulk);
             if (cost == null) continue;
@@ -158,7 +161,7 @@ public final class Prices {
     private boolean lower(ItemInfo item, long price) {
         if ((mask & Tech.MECHANICAL.bit()) == 0 && item.getItem().value() instanceof dev.createemc.backpack.EnergyBackpack) return false;
         if (price < index.minimums.getOrDefault(item, 1L) || index.forbidden.contains(item) || item.hasModifiedComponents()) return false;
-        long old = value(item);
+        long old = valuation(item);
         if (old > 0 && old <= price) return false;
         changes.put(item, price);
         return true;
@@ -179,6 +182,8 @@ public final class Prices {
 
     public Set<ItemInfo> recipeOutputs() { return Collections.unmodifiableSet(index.outputs.keySet()); }
 
+    public boolean externalProcess(ItemInfo item) { return index.externalOutputs.contains(item); }
+
     public Tech missing(ItemInfo item) {
         int best = -1;
         int enabled = Tech.enabled();
@@ -190,7 +195,15 @@ public final class Prices {
         return best == -1 ? null : Tech.first(best);
     }
 
+    public boolean exchangeBlocked(ItemInfo item) { return !noExchange.isEmpty() && noExchange.contains(item.itemOnly()); }
+    public boolean craftingBlocked(ItemInfo item) { return !noCrafting.isEmpty() && noCrafting.contains(item.itemOnly()); }
+
+    // Keep the underlying quote for resale. Never propagate a forbidden purchase into a downstream quote.
     public long value(ItemInfo item) {
+        return exchangeBlocked(item) ? 0 : valuation(item);
+    }
+
+    private long valuation(ItemInfo item) {
         if (item.hasModifiedComponents() && changes.containsKey(item.itemOnly())) return 0;
         Long price = changes.get(item);
         return price != null ? Math.max(0L, price) : Knowledge.value(item);
@@ -244,7 +257,7 @@ public final class Prices {
         return Math.max(original, index.minimums.getOrDefault(item.itemOnly(), 0L));
     }
 
-    public Sync snapshot() { return new Sync(mask, changes); }
+    public Sync snapshot() { return new Sync(mask, changes, noExchange, noCrafting); }
 
     private static void sync(ServerPlayer player) {
         PacketDistributor.sendToPlayer(player, of(player).snapshot());
@@ -276,7 +289,7 @@ public final class Prices {
         if (event.getEntity() instanceof ServerPlayer sp) sync(sp);
     }
 
-    private static void reset() {
+    static void reset() {
         manager = null;
         index = null;
         cache.clear();
@@ -310,14 +323,18 @@ public final class Prices {
         event.getServer().getPlayerList().getPlayers().forEach(Prices::sync);
     }
 
-    public record Sync(int mask, Map<ItemInfo, Long> prices) implements CustomPacketPayload {
+    public record Sync(int mask, Map<ItemInfo, Long> prices, Set<ItemInfo> noExchange,
+                       Set<ItemInfo> noCrafting) implements CustomPacketPayload {
+        private static final StreamCodec<RegistryFriendlyByteBuf, Set<ItemInfo>> ITEMS =
+                ItemInfo.STREAM_CODEC.apply(ByteBufCodecs.list()).map(Set::copyOf, List::copyOf);
         public static final Type<Sync> TYPE = new Type<>(Identifier.fromNamespaceAndPath("create_emc", "prices"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Sync> CODEC = StreamCodec.composite(
                 ByteBufCodecs.VAR_INT, Sync::mask,
-                ByteBufCodecs.map(HashMap::new, ItemInfo.STREAM_CODEC, ByteBufCodecs.VAR_LONG), Sync::prices, Sync::new);
+                ByteBufCodecs.map(HashMap::new, ItemInfo.STREAM_CODEC, ByteBufCodecs.VAR_LONG), Sync::prices,
+                ITEMS, Sync::noExchange, ITEMS, Sync::noCrafting, Sync::new);
         @Override public Type<Sync> type() { return TYPE; }
         public void apply(Player player) {
-            client = new Prices(mask, prices);
+            client = new Prices(mask, prices, noExchange, noCrafting);
             if (player.containerMenu instanceof TransmutationContainer menu) menu.transmutationInventory.updateClientTargets(false);
         }
     }

@@ -6,7 +6,9 @@ import static dev.createemc.backpack.BackpackNetwork.*;
 import static dev.createemc.backpack.EnergyBackpack.label;
 import static dev.createemc.client.GuiStyle.*;
 
+import com.yaskulsky.equivox.api.ItemInfo;
 import com.yaskulsky.equivox.gameObjs.items.KleinStar;
+import dev.createemc.crafting.Shortage;
 import com.yaskulsky.equivox.gameObjs.registries.PEItems;
 import dev.createemc.CreateEmc;
 import dev.createemc.energy.EnergyStore;
@@ -528,7 +530,12 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
             if (d.auto() && d.required() == 0 && d.locked() == 0) lines.add(label("craft"));
             for (var tech : Tech.values()) if (((d.required() | d.locked()) & tech.bit()) != 0)
                 lines.add(tech.title().copy().withStyle((d.locked() & tech.bit()) != 0 ? ChatFormatting.RED : ChatFormatting.GREEN));
-            if (!d.missing().isEmpty()) lines.add(label("missing", d.missing().getHoverName(), d.shortage()).withStyle(ChatFormatting.RED));
+            if (!d.missing().isEmpty()) {
+                lines.add(label("missing", d.missing().getHoverName(), d.shortage()).withStyle(ChatFormatting.RED));
+                var missing = ItemInfo.fromStack(d.missing());
+                var restriction = Shortage.restriction(Prices.client, missing);
+                if (restriction != null) lines.add(restriction.text(Prices.client, missing));
+            }
             if (o.cost().compareTo(menu.balance) > 0) lines.add(label("lack", o.cost().subtract(menu.balance)).withStyle(ChatFormatting.RED));
             lines.add(Component.literal(e.id.toString()).withStyle(ChatFormatting.DARK_GRAY));
             lines.add(label(menu.getCarried().isEmpty() ? "clicks" : "top_up").withStyle(ChatFormatting.GRAY));

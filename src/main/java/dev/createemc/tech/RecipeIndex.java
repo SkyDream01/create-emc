@@ -32,6 +32,9 @@ final class RecipeIndex {
     private final Map<ItemInfo, List<Use>> consumers = new HashMap<>();
     private final List<Route> withoutItems = new ArrayList<>();
     final List<Route> pricingRoutes = new ArrayList<>();
+    final Set<ItemInfo> noExchange = itemIds(Rules.exchangeBlacklist.get());
+    final Set<ItemInfo> noCrafting = itemIds(Rules.craftingBlacklist.get());
+    final Set<ItemInfo> externalOutputs = new HashSet<>();
     final Set<ItemInfo> forbidden = new HashSet<>();
     final Map<ItemInfo, Long> bases = new HashMap<>();
     final Map<ItemInfo, Long> minimums = new HashMap<>();
@@ -59,10 +62,7 @@ final class RecipeIndex {
             if (tech == Tech.ALL || tech == Tech.SUPERHEAT) continue;
             for (String type : Rules.types.get(tech).get().split("[, ]+")) if (!type.isBlank()) types.put(type, tech);
         }
-        for (String id : Rules.items.get().split(",")) {
-            Item item = item(id.trim());
-            if (item != Items.AIR) forbidden.add(ItemInfo.fromItem(item));
-        }
+        forbidden.addAll(itemIds(Rules.items.get()));
         Rules.prices(Rules.bases.get()).forEach((id, value) -> {
             Item item = item(id);
             if (value > 0 && item != Items.AIR) bases.put(ItemInfo.fromItem(item), value);
@@ -87,9 +87,18 @@ final class RecipeIndex {
             if ((holder.value() instanceof AbstractCookingRecipe || holder.value() instanceof ItemApplicationRecipe) && !com.simibubi.create.AllRecipeTypes.CAN_BE_AUTOMATED.test(holder)) continue;
             try {
                 Route route = parse(holder.value(), level);
-                if (route == null || route.inputs().size() > 100 || route.inputs().isEmpty() && route.charges().isEmpty()) continue;
-                // Physical crafter only. Keep the recipe for personal valuation, never for planning.
-                if (!(route.output().getItem().value() instanceof dev.createemc.backpack.EnergyBackpack)) {
+                if (route == null || route.inputs().size() > 100 || route.inputs().isEmpty() && route.charges().isEmpty()) {
+                    // A display is evidence of an external process, never a source of quantities or permission.
+                    for (var display : holder.value().display()) {
+                        for (var stack : display.result().resolveForStacks(SlotDisplayContext.fromLevel(level)))
+                            if (!stack.isEmpty()) externalOutputs.add(ItemInfo.fromStack(stack));
+                    }
+                    continue;
+                }
+                // Filter the automation graph (including catalog reachability), not physical inputs or valuation.
+                if (!(route.output().getItem().value() instanceof dev.createemc.backpack.EnergyBackpack)
+                        && !noCrafting.contains(route.output().itemOnly())
+                        && (route.returned() == null || !noCrafting.contains(route.returned().itemOnly()))) {
                     outputs.computeIfAbsent(route.output(), k -> new ArrayList<>()).add(route);
                     if (route.inputs().isEmpty()) withoutItems.add(route);
                     for (int i = 0; i < route.inputs().size(); i++) {
@@ -216,6 +225,17 @@ final class RecipeIndex {
 
     private void depend(ItemInfo item, Route route) {
         if (item != null) downstream.computeIfAbsent(item, k -> new ArrayList<>()).add(route);
+    }
+
+    private static Set<ItemInfo> itemIds(String config) {
+        Set<ItemInfo> result = new HashSet<>();
+        for (String entry : config.split(",")) {
+            if (entry.isBlank()) continue;
+            Item value = item(entry.trim());
+            if (value != Items.AIR) result.add(ItemInfo.fromItem(value));
+            else LogUtils.getLogger().warn("Ignoring unknown item ID in Create: EMC blacklist: {}", entry.trim());
+        }
+        return Set.copyOf(result);
     }
 
     private static Item item(String id) {

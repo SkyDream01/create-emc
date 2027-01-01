@@ -12,6 +12,14 @@ import com.simibubi.create.content.processing.basin.BasinBlockEntity;
 import com.simibubi.create.content.processing.basin.BasinRecipe;
 import com.yaskulsky.equivox.api.ItemInfo;
 import dev.createemc.tech.Prices;
+import dev.createemc.tech.SourceFixture;
+import dev.createemc.tech.Tech;
+import dev.createemc.tech.TechnologyData;
+import dev.createemc.crate.CrateEntity;
+import dev.createemc.crate.CrateMenuGameTests;
+import net.neoforged.neoforge.transfer.item.ItemResource;
+import net.neoforged.neoforge.transfer.transaction.Transaction;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import com.yaskulsky.equivox.api.capabilities.PECapabilities;
 import dev.createemc.CreateEmc;
 import java.math.BigInteger;
@@ -361,6 +369,111 @@ public final class BuildingGameTests {
         request(menu, PREPARE, 0, menu.quote.sequence());
         t.assertTrue(menu.cargo.countItem(Items.DIRT) == 3 && wallet.getEmc().signum() == 0, "Partial delivery");
         t.succeed();
+    }
+
+    public static void restrictedBackpack(GameTestHelper t) {
+        var p = wearer(t);
+        var wallet = p.getCapability(PECapabilities.KNOWLEDGE_CAPABILITY);
+        wallet.addKnowledge(new ItemStack(Items.OAK_PLANKS));
+        var menu = openKits(p);
+        menu.cargo.setItem(27, CreateEmc.MODULE.toStack());
+        p.getInventory().setItem(9, new ItemStack(Items.OAK_BUTTON));
+        request(menu, ADD, PLAYER, 0);
+        p.getInventory().setItem(9, new ItemStack(Items.OAK_LOG));
+        request(menu, SOURCE, 0, CRAFT);
+        t.assertTrue(menu.quote.rows().getFirst().available() == 1, "Baseline recipe");
+        try (var ignored = new SourceFixture("minecraft:oak_planks,minecraft:oak_button,minecraft:dirt",
+                "minecraft:oak_planks")) {
+            request(menu, PREPARE, 0, menu.quote.sequence());
+            var row = menu.quote.rows().getFirst();
+            t.assertTrue(row.external() == 1 && row.available() == 0 && menu.quote.cost().signum() == 0,
+                    "Reload invalidates nested purchase and module route");
+            var shop = new Fabrication(menu, p, wallet, Prices.of(p));
+            t.assertTrue(shop.deliver(ItemInfo.fromItem(Items.OAK_PLANKS), CURSOR, true) == 0
+                    && menu.getCarried().isEmpty(), "Reject stale catalog click");
+            menu.cargo.setItem(0, new ItemStack(Items.OAK_PLANKS));
+            request(menu, SELECT, 0, 0);
+            request(menu, PREPARE, 0, menu.quote.sequence());
+            t.assertTrue(menu.cargo.countItem(Items.OAK_BUTTON) == 1 && menu.cargo.countItem(Items.OAK_PLANKS) == 0
+                    && p.getInventory().countItem(Items.OAK_LOG) == 1, "Physical input usable");
+            p.closeContainer();
+            p.setData(BUILD, new Settings(1, 1, EXCHANGE, 10));
+            Building.refill(p, new ItemStack(Items.DIRT), 0);
+            t.assertTrue(p.getMainHandItem().isEmpty() && wallet.getEmc().equals(BALANCE)
+                    && p.getData(BUILD).remaining() == 10, "No automatic debit");
+            p.getInventory().setItem(9, new ItemStack(Items.DIRT));
+            Building.refill(p, new ItemStack(Items.DIRT), 0);
+            t.assertTrue(p.getMainHandItem().is(Items.DIRT) && wallet.getEmc().equals(BALANCE), "Move existing stock");
+        }
+        t.succeed();
+    }
+
+    public static void controllerLine(GameTestHelper t) {
+        var p = wearer(t);
+        var menu = openKits(p);
+        var data = TechnologyData.get(t.getLevel());
+        data.unlock(p.getUUID(), Tech.PRESS);
+        data.unlock(p.getUUID(), Tech.MIX);
+        menu.cargo.setItem(27, CreateEmc.MODULE.toStack());
+        var substrate = ItemInfo.fromItem(Items.BARRIER);
+        var sheet = AllItems.COPPER_SHEET.get();
+        t.assertTrue(Prices.of(p).value(substrate) == 0, "No EMC assigned to substrate");
+        t.setBlock(BASE.south(), CreateEmc.CRATE.get());
+        var box = t.getBlockEntity(BASE.south(), CrateEntity.class);
+        box.claim(p);
+        box.slots().set(CrateEntity.MODULE, ItemResource.of(CreateEmc.MODULE.get()), 1);
+        box.slots().set(0, ItemResource.of(Items.COPPER_INGOT), 8);
+        box.setStockTarget(new ItemStack(sheet));
+        t.setBlock(BASE, AllBlocks.BASIN.get());
+        var basin = t.getBlockEntity(BASE, BasinBlockEntity.class);
+        var recipe = t.getLevel().getServer().getRecipeManager().byKey(net.minecraft.resources.ResourceKey.create(
+                net.minecraft.core.registries.Registries.RECIPE,
+                net.minecraft.resources.Identifier.parse("create_emc:controller_fixture"))).orElseThrow().value();
+        var result = ((BasinRecipe)recipe).getRollableResults().getFirst().getStack();
+        var controller = ItemInfo.fromStack(result);
+        t.assertTrue(!box.prices().routes(controller).isEmpty(), "Mixer route initially available");
+        try (var ignored = new SourceFixture("minecraft:barrier,minecraft:paper,create:copper_sheet",
+                "minecraft:barrier,minecraft:paper")) {
+            p.getInventory().setItem(9, substrate.createStack().copyWithCount(3));
+            request(menu, ADD, PLAYER, 0);
+            request(menu, SET, 0, 4);
+            request(menu, SOURCE, 0, CRAFT);
+            var row = menu.quote.rows().getFirst();
+            t.assertTrue(row.have() == 3 && row.external() == 1 && row.reason().equals(
+                    Component.translatable("create_emc.planner.physical_only")), "Request one real substrate");
+            menu.cargo.setItem(0, substrate.createStack());
+            request(menu, SELECT, 0, 0);
+            t.assertTrue(menu.quote.rows().getFirst().external() == 0, "Ready for trial");
+            box.startOrder(0, 8);
+            CrateMenuGameTests.stockTick(box);
+            t.assertTrue(box.stockCount() == 8 && box.availableEmc() == 0, "Press eight real ingots");
+            box.slots().set(1, ItemResource.of(p.getInventory().removeItem(9, 3)), 3);
+            box.slots().set(2, ItemResource.of(menu.cargo.removeItem(0, 1)), 1);
+            t.assertTrue(box.prices().exchange(controller) == 0 && box.prices().routes(controller).isEmpty()
+                    && box.planner().acquire(box.snapshot(), result, 4, false) == null, "Final variant requires a physical mixer");
+            try (var tx = Transaction.openRoot()) {
+                for (int slot = 0; slot < 3; slot++) {
+                    var input = box.automation(Direction.UP);
+                    var item = input.getResource(slot);
+                    int count = input.extract(slot, item, 64, tx);
+                    basin.inputInventory.setStackInSlot(slot, item.toStack(count));
+                }
+                tx.commit();
+            }
+        }
+        t.setBlock(BASE.above(2), AllBlocks.MECHANICAL_MIXER.get());
+        t.setBlock(BASE.above(2).east(), AllBlocks.COGWHEEL.getDefaultState().setValue(BlockStateProperties.AXIS, Direction.Axis.Y));
+        t.setBlock(BASE.above().east(), AllBlocks.CREATIVE_MOTOR.getDefaultState().setValue(BlockStateProperties.FACING, Direction.UP));
+        var motor = t.getBlockEntity(BASE.above().east(), com.simibubi.create.content.kinetics.motor.CreativeMotorBlockEntity.class);
+        motor.generatedSpeed.setValue(128);
+        basin.notifyChangeOfContents();
+        t.succeedWhen(() -> {
+            var output = basin.getOutputInventory().getStackInSlot(0);
+            t.assertTrue(ItemStack.matches(result.copyWithCount(4), output), "Four correct custom controllers, got " + output);
+            t.assertTrue(!BasinRecipe.match(basin, recipe) && box.snapshot().stock().isEmpty()
+                    && p.getCapability(PECapabilities.KNOWLEDGE_CAPABILITY).getEmc().equals(BALANCE),
+                    "No fifth cycle, no personal EMC");
+        });
     }
 
     public static void presetController(GameTestHelper t) {

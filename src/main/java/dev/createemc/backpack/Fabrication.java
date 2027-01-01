@@ -279,6 +279,8 @@ final class Fabrication {
             }
             if (preview.cost().compareTo(budget) <= 0) return Component.translatable("create_emc.planner.space");
         } else if (unit(target) <= 0) {
+            if (building.source() == Building.EXCHANGE && prices.exchangeBlocked(target))
+                return Shortage.restriction(prices, target).text(prices, target);
             if (building.source() == Building.EXCHANGE && !prices.routes(target).isEmpty())
                 return prices.exchange(target) > 0 ? Shortage.UNLEARNED.text(prices, target) : EnergyBackpack.label("preset.disabled");
             return Shortage.of(target, null, prices, module, provider::hasKnowledge).text(prices, target);

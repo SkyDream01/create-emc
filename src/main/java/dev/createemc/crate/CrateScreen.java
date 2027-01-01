@@ -3,6 +3,7 @@ package dev.createemc.crate;
 import static dev.createemc.client.GuiStyle.*;
 
 import dev.createemc.CreateEmc;
+import dev.createemc.crafting.Shortage;
 import dev.createemc.tech.Prices;
 import dev.createemc.tech.TechProgress;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -41,13 +42,16 @@ public final class CrateScreen extends AbstractContainerScreen<CrateMenu> {
         if (stack.isEmpty() || event.getEntity() == null || !event.getEntity().level().isClientSide()) return;
         var item = com.yaskulsky.equivox.api.ItemInfo.fromStack(stack);
         var prices = Prices.client;
+        var restriction = Shortage.restriction(prices, item);
+        if (restriction != null)
+            event.getToolTip().add(restriction.text(prices, item).copy().withStyle(net.minecraft.ChatFormatting.GOLD));
         if (!prices.changed(item)) return;
         long purchase = prices.value(item);
         long sale = prices.sell(stack);
         if (purchase == 0 && sale == 0) return;
         var quote = purchase > 0 ? Component.translatable("create_emc.tech.price", Long.toString(purchase))
                 : Component.translatable("create_emc.tech.no_exchange");
-        event.getToolTip().add(quote.withStyle(net.minecraft.ChatFormatting.AQUA));
+        if (!prices.exchangeBlocked(item)) event.getToolTip().add(quote.withStyle(net.minecraft.ChatFormatting.AQUA));
         event.getToolTip().add(Component.translatable("create_emc.tech.sell", Long.toString(sale))
                 .withStyle(net.minecraft.ChatFormatting.GOLD));
     }

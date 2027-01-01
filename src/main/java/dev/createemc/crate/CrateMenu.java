@@ -141,7 +141,7 @@ public final class CrateMenu extends AbstractContainerMenu {
         if (crate.linked()) return 5;
         var item = ItemInfo.fromStack(crate.supplyTarget());
         long cost = crate.prices().exchange(item);
-        if (cost <= 0) return 1;
+        if (cost <= 0) return crate.prices().exchangeBlocked(item) ? 6 : 1;
         if (!crate.learning().test(item)) return 2;
         return cost > currentEmc ? 3 : 4;
     }
@@ -153,6 +153,7 @@ public final class CrateMenu extends AbstractContainerMenu {
             case 3 -> "low_emc";
             case 4 -> "ready";
             case 5 -> "linked";
+            case 6 -> "exchange_blocked";
             default -> "unset";
         };
     }

@@ -580,7 +580,7 @@ public final class CraftingPlanner {
             var options = charge.options();
             if (options.isEmpty()) return null;
             if (options.size() == 1) {
-                if (!applyCharge(trial, charge, options.getFirst(), amount)) return null;
+                if (!applyCharge(trial, charge, options.getFirst(), amount, explain, path.size())) return null;
                 continue;
             }
             // A bucket that is cheap here may be needed intact by a later ingredient.
@@ -594,7 +594,7 @@ public final class CraftingPlanner {
             try {
                 for (int i = 0; i < options.size() && step(); i++) {
                     var branch = new State(trial);
-                    if (!applyCharge(branch, charge, options.get(i), amount) || !affordable(branch)) continue;
+                    if (!applyCharge(branch, charge, options.get(i), amount, explain, path.size()) || !affordable(branch)) continue;
                     workFloor = inheritedFloor + Math.min((options.size() - i - 1) * 8, (work - inheritedFloor) / 2);
                     var result = charges(branch, route, batches, explain, path, index + 1, complete);
                     workFloor = inheritedFloor;
@@ -615,8 +615,11 @@ public final class CraftingPlanner {
         return processSlot(trial, route, batches, explain, path, slots, preferred, grid, 0, complete);
     }
 
-    private boolean applyCharge(State trial, Route.Charge charge, Route.Source source, BigFraction amount) {
-        long unit = source.value(prices::value);
+    private boolean applyCharge(State trial, Route.Charge charge, Route.Source source, BigFraction amount,
+                                boolean explain, int depth) {
+        // A fixed fluid price cannot override a requirement to supply a real bucket.
+        boolean restricted = source.item() != null && prices.exchangeBlocked(source.item());
+        long unit = restricted ? -1 : source.value(prices::value);
         if (unit == 0) return true;
         if (source.item() != null) {
             BigFraction owed = amount.subtract(trial.balances.getOrDefault(source.item(), BigFraction.ZERO));
@@ -632,7 +635,11 @@ public final class CraftingPlanner {
             else trial.balances.remove(source.item());
             amount = owed.compareTo(BigFraction.ZERO) > 0 ? owed : BigFraction.ZERO;
         }
-        if (unit < 0 && amount.compareTo(BigFraction.ZERO) > 0) return false;
+        if (unit < 0 && amount.compareTo(BigFraction.ZERO) > 0) {
+            if (!explain || !restricted) return false;
+            shortage(trial, source.item(), Route.ceil(amount).min(BigInteger.valueOf(Long.MAX_VALUE)).longValue(), depth, null);
+            return true;
+        }
         BigFraction fee = amount.multiply(unit);
         trial.fees = trial.fees.add(fee);
         if (charge.heat()) trial.fuel = trial.fuel.add(fee);

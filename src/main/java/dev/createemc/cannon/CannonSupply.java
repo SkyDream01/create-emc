@@ -29,6 +29,12 @@ public final class CannonSupply {
 
     public record Demand(StackRequirement requirement, long count) {
         boolean damage() { return requirement.usage == ItemUseType.DAMAGE; }
+
+        boolean matches(ItemStack candidate) {
+            // Create's default matcher only compares IDs, even for a component-bearing sample.
+            return requirement.matches(candidate) && (damage() || requirement.stack.getComponentsPatch().isEmpty()
+                    || ItemStack.isSameItemSameComponents(requirement.stack, candidate));
+        }
     }
 
     public static List<CrateEntity> connected(SchematicannonBlockEntity cannon) {
@@ -137,8 +143,8 @@ public final class CannonSupply {
             long afterExternal = left;
             for (State state : states.values()) {
                 if (left == 0) break;
-                left -= demand.damage() ? state.useDurability(demand.requirement::matches, left)
-                        : state.takeMatching(demand.requirement::matches, left);
+                left -= demand.damage() ? state.useDurability(demand::matches, left)
+                        : state.takeMatching(demand::matches, left);
             }
             if (physical != null) physical.record(demand, afterExternal - left, false);
             if (left > 0) shortages.add(new Demand(demand.requirement, left));
@@ -268,11 +274,11 @@ public final class CannonSupply {
         private long reserve(Demand demand, long count) {
             if (!demand.damage()) {
                 long taken = 0;
-                if (demand.requirement.matches(initial)) {
+                if (demand.matches(initial)) {
                     taken = Math.min(count, initial.getCount() - used);
                     used += (int) taken;
                 }
-                if (taken < count && !worn.isEmpty() && demand.requirement.matches(worn)) {
+                if (taken < count && !worn.isEmpty() && demand.matches(worn)) {
                     worn = ItemStack.EMPTY;
                     taken++;
                 }
@@ -282,11 +288,11 @@ public final class CannonSupply {
             long left = count;
             while (left > 0) {
                 if (worn.isEmpty()) {
-                    if (used == initial.getCount() || !demand.requirement.matches(initial)) break;
+                    if (used == initial.getCount() || !demand.matches(initial)) break;
                     worn = initial.copyWithCount(1);
                     used++;
                 }
-                if (!demand.requirement.matches(worn)) break;
+                if (!demand.matches(worn)) break;
                 int use = (int) Math.min(left, worn.getMaxDamage() - worn.getDamageValue());
                 worn.setDamageValue(worn.getDamageValue() + use);
                 left -= use;

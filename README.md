@@ -6,8 +6,8 @@ Create: EMC 将机械动力（Create: Adapted Unofficial Port）与等价交换�
 
 ## 安装
 
-将 `create-emc-1.2.2+mc26.3.jar` 和下列两个前置模组放入游戏的 `mods/` 目录。多人游戏需要在客户端和服务端安装相同版本的模组及前置。可按下方的构建说明从源码生成 JAR。
-升级时请移除旧版 JAR，并同步更新客户端和服务端。
+将 `create-emc-1.3.0+mc26.3.jar` 和下列两个前置模组放入游戏的 `mods/` 目录。多人游戏需要在客户端和服务端安装相同版本的模组及前置。可按下方的构建说明从源码生成 JAR。
+升级前请备份世界、模组与配置，移除旧版 JAR，并同步更新客户端和服务端。1.3.0 的网络协议为 15。新增的两项来源限制默认为空，无需迁移背包、预设或板条箱存档。
 
 | 依赖 | 版本要求 |
 | --- | --- |
@@ -254,9 +254,37 @@ Create: EMC 将机械动力（Create: Adapted Unofficial Port）与等价交换�
 | `baseEmc` | 逗号分隔的 `物品ID=价格`，默认锌锭 128。锌和黄铜的粒价、块价随锭价计算，旧配置中的粒价和块价会被忽略 |
 | `fluidEmc` | 每桶净价，例如 `minecraft:water=0`。未知流体需要有效桶价格或实物 |
 | `heatedFuel`、`superheatedFuel`、`rpm` | 基准燃料物品 ID 和统一转速 |
-| `recipeBlacklist`、`itemBlacklist` | 逗号分隔的配方 ID 或物品 ID |
+| `recipeBlacklist` | 按配方 ID 排除指定配方的个人定价和组件制造，保留其他配方 |
+| `itemBlacklist` | 延续原有物品黑名单，禁止个人兑换和回收，实物配方仍可参与制造 |
+| `exchangeBlacklist` | 禁止直接用 EMC 兑换指定物品，保留回收和允许的组件制造 |
+| `craftingBlacklist` | 禁止组件生产指定物品，保留原有的直接兑换资格 |
 | `maxDepth`、`maxEvaluations`、`debug` | 制造规划深度、个人定价推导次数上限及调试日志 |
 | 各技术的 `enabled`、`tier`、`types` | 启用状态、提示等级 0–3、空格分隔的配方类型。修改共价粉等级还需调整合成 JSON |
+
+### 整合包来源限制
+
+在 `config/create_emc-synced.toml` **最上层**编辑下列两项，放在第一个技术分组之前。用逗号分隔完整物品 ID，同一个 ID 覆盖所有数据变体。下例中的 `example` 是示例命名空间，请替换为整合包的实际物品 ID。空字符串表示不增加限制。
+
+```toml
+exchangeBlacklist = "create:copper_sheet,example:substrate,example:controller"
+craftingBlacklist = "example:substrate,example:controller,example:spare"
+```
+
+| 示例材料 | 玩家可用的来源 |
+| --- | --- |
+| 铜板 | 已有实物，或装上组件、掌握辊压后用铜锭制造。直接兑换出口不会出货 |
+| 基板、控制器 | 只能使用实物。即使已经学习并有足够 EMC，组件也不能在制造下一件物品时补出它们 |
+| 备用件 | 可用已有实物。如果有有效兑换价且已学习，也能直接购买，组件不会消耗原料制造 |
+
+背包兑换、建造补充、预设、板条箱备货、自动提取的按需出口、大炮供料与火药补给共用兑换限制。接入本模组报价的转化桌也遵守该设置。组件在规划成品和每一级中间件时都会检查限制。每种物品独立配置。如果还要禁止直接买到有独立报价的下游成品，请把成品也列入 `exchangeBlacklist`。手工合成、实体机器、搬运现货和其他模组独立的凝聚机制不受这两项设置控制。
+
+若配方使用禁止兑换的燃料或流体桶，组件会先使用已有加工余量和实物，缺口不能再用 EMC 抵付。
+
+**用原版材料验证规则**　把 `exchangeBlacklist` 设为 `"minecraft:oak_button,minecraft:oak_planks"`，把 `craftingBlacklist` 设为 `"minecraft:oak_planks"`。给装有组件的空箱放入橡木原木，提交「新增 1 个橡木按钮」。即使箱主已经学习木板和按钮，箱子也会等待实物木板。放入一块橡木板后会产出一个按钮，原木和 EMC 均不变。
+
+试车时，把基板目标设为 4 块，已有 3 块就从外部补入 1 块。用板条箱备好 8 块铜板，一起交给实际生产线。无需为基板或控制器添加 EMC。已识别但未适配的配方会提示外部加工，显示结果只用于识别物品，不用于推断产量。没有公开结果的工艺按无可用配方处理。大炮需要带组件的消耗品时，会核对实物的组件，普通同名材料不能替代指定变体。
+
+修改配置后可重启服务器使设置生效。规则刷新后，旧预览需要重新核对，已保存的供应目标会保留。受限目标停止按需兑换，箱内实物仍可提取。两项设置不会赋予技术或知识，也不会覆盖旧黑名单。
 
 ## 从源码构建
 
@@ -275,7 +303,7 @@ VS Code 的启动配置从当前工作区读取参数和编译产物。首次使
 
 要检查能量背包的实际交互，可在 `fullTest` 或 `runClientTest` 后加 `-PbackpackClientTest=true`。客户端会在测试目录中新建超平坦世界，验证穿戴、建造设置、中键选取、单个方块补充、普通拿取、回收、充能、自动制造预览、板条箱目标同步和 Ponder 教程。默认使用中文，追加 `-PclientTestLanguage=en_us` 可复测英文。截图保存在 `build/client-test`。
 
-构建产物为 `build/libs/create-emc-1.2.2+mc26.3.jar`。本版验证范围和限制见 [1.2.2 回归记录](docs/test-report-1.2.2.md)。
+构建产物为 `build/libs/create-emc-1.3.0+mc26.3.jar`。本版验证范围和限制见 [1.3.0 回归记录](docs/test-report-1.3.0.md)。
 
 ## 许可证
 
