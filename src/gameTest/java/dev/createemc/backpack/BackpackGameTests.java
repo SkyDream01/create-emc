@@ -313,16 +313,35 @@ public final class BackpackGameTests {
         t.assertTrue(menu.getCarried().is(Tech.PRESS.book.get()) && wallet.getEmc().signum() == 0
                 && Prices.of(p).mask == 0, "No EMC, no deposit or implicit book use");
         menu.setCarried(new ItemStack(Items.DIRT, 16));
-        menu.transfer(p, new BackpackNetwork.Transfer(menu.session, 2, false, CURSOR, false, menu.getCarried().copy()));
+        menu.transfer(p, new BackpackNetwork.Transfer(menu.session, 2, false, RECYCLE, false, menu.getCarried().copy()));
         t.assertTrue(menu.getCarried().isEmpty() && wallet.getEmc().intValueExact() == 16
                 && wallet.hasKnowledge(new ItemStack(Items.DIRT)), "Deposit and learn");
         TechnologyData.get(t.getLevel()).unlock(p.getUUID(), Tech.ALL);
         var slab = new ItemStack(Items.BLACKSTONE_SLAB, 4);
         t.assertValueEqual(Prices.of(p).stack(slab), 0L, "Sub-unit purchase is unavailable");
         menu.getSlot(PLAYER).set(slab);
-        menu.clicked(PLAYER, 0, ContainerInput.QUICK_MOVE, p);
+        menu.transfer(p, new BackpackNetwork.Transfer(menu.session, 3, false, PLAYER, false, slab.copy()));
         t.assertTrue(!menu.getSlot(PLAYER).hasItem() && wallet.getEmc().intValueExact() == 24,
                 "Backpack pays native 2 EMC per slab independently of the purchase quote");
+        t.succeed();
+    }
+
+    public static void pickupNeverSells(GameTestHelper t) {
+        var p = user(t);
+        var menu = (BackpackMenu)p.containerMenu;
+        var wallet = p.getCapability(PECapabilities.KNOWLEDGE_CAPABILITY);
+        for (var item : List.of(new ItemStack(Items.DIRT, 7), new ItemStack(Items.IRON_PICKAXE), Tech.PRESS.book.toStack())) {
+            menu.getSlot(PLAYER).set(item.copy());
+            menu.clicked(PLAYER, 0, ContainerInput.PICKUP, p);
+            t.assertTrue(ItemStack.matches(menu.getCarried(), item) && wallet.getEmc().signum() == 0, "Ordinary pickup");
+            menu.clicked(PLAYER, 0, ContainerInput.PICKUP, p);
+        }
+        menu.setCarried(Tech.PRESS.book.toStack());
+        menu.clicked(RECYCLE, 0, ContainerInput.PICKUP, p);
+        menu.setCarried(Tech.PRESS.book.toStack());
+        menu.clicked(RECYCLE, 0, ContainerInput.PICKUP, p);
+        t.assertTrue(menu.getCarried().is(Tech.PRESS.book.get()) && (Prices.of(p).mask & Tech.PRESS.bit()) != 0,
+                "Only the first book is consumed");
         t.succeed();
     }
 
@@ -332,13 +351,15 @@ public final class BackpackGameTests {
         var wallet = p.getCapability(PECapabilities.KNOWLEDGE_CAPABILITY);
         menu.getSlot(PLAYER).set(new ItemStack(Items.DIRT, 16));
         menu.clicked(PLAYER, 0, ContainerInput.QUICK_MOVE, p);
+        t.assertTrue(menu.getSlot(PLAYER).hasItem() && wallet.getEmc().signum() == 0, "Unverified quick moves never sell");
+        menu.transfer(p, new BackpackNetwork.Transfer(menu.session, 1, false, PLAYER, false, menu.getSlot(PLAYER).getItem().copy()));
         t.assertTrue(!menu.getSlot(PLAYER).hasItem() && menu.cargo.isEmpty() && wallet.getEmc().intValueExact() == 16,
                 "Exchange quick move must credit the wallet exactly once");
         menu.getSlot(HOTBAR + 1).set(Tech.PRESS.book.toStack());
-        menu.clicked(HOTBAR + 1, 0, ContainerInput.QUICK_MOVE, p);
+        menu.transfer(p, new BackpackNetwork.Transfer(menu.session, 2, false, HOTBAR + 1, false, Tech.PRESS.book.toStack()));
         t.assertTrue(menu.getSlot(HOTBAR + 1).hasItem() && menu.cargo.isEmpty() && Prices.of(p).mask == 0,
                 "No payout must not fall back to storage or learning");
-        menu.action(p, new BackpackNetwork.Action(menu.session, 1, BackpackNetwork.VIEW, 1, 0));
+        menu.action(p, new BackpackNetwork.Action(menu.session, 3, BackpackNetwork.VIEW, 1, 0));
         menu.getSlot(PLAYER).set(new ItemStack(Items.DIRT, 12));
         menu.clicked(PLAYER, 0, ContainerInput.QUICK_MOVE, p);
         menu.clicked(HOTBAR + 1, 0, ContainerInput.QUICK_MOVE, p);
@@ -388,7 +409,7 @@ public final class BackpackGameTests {
         menu.clicked(PLAYER + 1, 0, ContainerInput.PICKUP_ALL, p);
         t.assertTrue(menu.getCarried().getCount() == 7 && menu.cargo.countItem(Items.DIRT) == 4, "No hidden pick-all");
         menu.action(p, new BackpackNetwork.Action(menu.session, 1, BackpackNetwork.VIEW, 1, 0));
-        menu.transfer(p, new BackpackNetwork.Transfer(menu.session, 2, false, CURSOR, false, menu.getCarried().copy()));
+        menu.transfer(p, new BackpackNetwork.Transfer(menu.session, 2, false, RECYCLE, false, menu.getCarried().copy()));
         menu.clicked(RECYCLE, 0, ContainerInput.PICKUP, p);
         menu.action(p, new BackpackNetwork.Action(menu.session, 3, BackpackNetwork.ONE, 0, CURSOR));
         t.assertTrue(menu.getCarried().getCount() == 7 && wallet.getEmc().equals(BigInteger.TEN),
@@ -438,8 +459,8 @@ public final class BackpackGameTests {
         t.assertTrue(menu.getCarried().isEmpty() && holder.getStoredEmc(slot.getItem()) == 42 &&
                 wallet.getEmc().signum() == 0 && menu.cargo.isEmpty(), "Charge up to the wallet balance");
         menu.getSlot(PLAYER).set(new ItemStack(Items.DIRT, 9));
-        menu.clicked(PLAYER, 0, ContainerInput.QUICK_MOVE, p);
-        menu.action(p, new BackpackNetwork.Action(menu.session, 1, BackpackNetwork.VIEW, 1, 0));
+        menu.transfer(p, new BackpackNetwork.Transfer(menu.session, 1, false, PLAYER, false, menu.getSlot(PLAYER).getItem().copy()));
+        menu.action(p, new BackpackNetwork.Action(menu.session, 2, BackpackNetwork.VIEW, 1, 0));
         menu.broadcastChanges();
         t.assertTrue(holder.getStoredEmc(slot.getItem()) == 42 && wallet.getEmc().intValueExact() == 9,
                 "No further payment on sales, tab switches or sync");
@@ -502,10 +523,11 @@ public final class BackpackGameTests {
         t.assertTrue(wallet.getEmc().longValueExact() == total * 2 && !menu.getSlot(PLAYER).hasItem(), "Inventory sale exactly once");
         menu.setCarried(star.copy());
         menu.transfer(p, new BackpackNetwork.Transfer(menu.session, 2, false, CURSOR, false, star.copy()));
-        menu.setCarried(star.copy());
+        t.assertTrue(ItemStack.matches(menu.getCarried(), star) && wallet.getEmc().longValueExact() == total * 2,
+                "Legacy grid deposit rejected");
         menu.clicked(RECYCLE, 0, ContainerInput.PICKUP, p);
-        t.assertTrue(menu.getCarried().isEmpty() && wallet.getEmc().longValueExact() == total * 4,
-                "Grid and recycle slot each paid for shell and charge");
+        t.assertTrue(menu.getCarried().isEmpty() && wallet.getEmc().longValueExact() == total * 3,
+                "Only the recycle slot pays for shell and charge");
         t.assertTrue(menu.order(p, ItemInfo.fromItem(star.getItem()), CURSOR, true) == 1
                 && PEItems.KLEIN_STAR_EIN.get().getStoredEmc(menu.getCarried()) == 0, "Rebuy empty star only");
         star.set(PEDataComponentTypes.STORED_EMC.get(), Long.MAX_VALUE);

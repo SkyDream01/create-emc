@@ -55,6 +55,7 @@ import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
@@ -71,6 +72,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -89,6 +91,9 @@ public final class CrateGameTests {
     private static final BlockPos CRATE = new BlockPos(2, 1, 2);
     private static final Identifier STRUCTURE = id("crate_test");
     private static final Map<String, Consumer<GameTestHelper>> TESTS = Map.ofEntries(
+            Map.entry("crate_upgrade_118", CrateGameTests::crateUpgrade118),
+            Map.entry("crate_supply_and_stock_are_independent", CrateGameTests::crateSupplyAndStockAreIndependent),
+            Map.entry("backpack_pickup_never_sells", BackpackGameTests::pickupNeverSells),
             Map.entry("cannon_resumes_after_ingredient_refill", CrateGameTests::cannonResumesAfterIngredientRefill),
             Map.entry("planner_reads_knowledge_on_each_request", CrateGameTests::plannerReadsKnowledgeOnEachRequest),
             Map.entry("cannon_rejects_replaced_external_source", CrateGameTests::cannonRejectsReplacedExternalSource),
@@ -273,10 +278,10 @@ public final class CrateGameTests {
         var input = crate.snapshot();
         var planner = crate.planner();
         for (long count : new long[]{-1, Long.MIN_VALUE}) {
-            test.assertTrue(planner.acquire(input, crate.target(), count, false) == null, "Reject negative demand");
-            test.assertTrue(planner.acquire(input, crate.target(), count, true) == null, "Reject negative forecast");
+            test.assertTrue(planner.acquire(input, crate.stockTarget(), count, false) == null, "Reject negative demand");
+            test.assertTrue(planner.acquire(input, crate.stockTarget(), count, true) == null, "Reject negative forecast");
         }
-        test.assertTrue(planner.acquire(input, crate.target(), 0, false).stock().isEmpty(), "Zero is a no-op");
+        test.assertTrue(planner.acquire(input, crate.stockTarget(), 0, false).stock().isEmpty(), "Zero is a no-op");
         test.assertTrue(input.stock().isEmpty(), "Planning preserves the original snapshot");
         test.succeed();
     }
@@ -318,7 +323,7 @@ public final class CrateGameTests {
         var player = test.makeMockPlayer(GameType.SURVIVAL);
         var server = new CrateMenu(1, player.getInventory(), crate);
         var client = new CrateMenu(1, player.getInventory());
-        for (int slot : new int[]{0, CrateEntity.STAR, CrateEntity.MODULE, CrateEntity.TARGET}) {
+        for (int slot : new int[]{0, CrateEntity.STAR, CrateEntity.MODULE, CrateEntity.STOCK, CrateEntity.SUPPLY}) {
             for (var stack : List.of(new ItemStack(Items.STONE, 64), PEItems.KLEIN_STAR_EIN.asStack(),
                     new ItemStack(CreateEmc.MODULE.get(), 4))) {
                 test.assertValueEqual(client.getSlot(slot).mayPlace(stack), server.getSlot(slot).mayPlace(stack),
@@ -419,7 +424,7 @@ public final class CrateGameTests {
         setSlot(c, 0, AllItems.ZINC_INGOT.asStack());
         setSlot(c, 1, new ItemStack(Items.COPPER_INGOT));
         setSlot(c, 2, new ItemStack(Items.CHARCOAL));
-        var plan = c.planner().craftOnce(c.snapshot(), c.target());
+        var plan = c.planner().craftOnce(c.snapshot(), c.stockTarget());
         test.assertTrue(plan != null && c.commit(plan) && !c.snapshot().balances().isEmpty(), "Partially used charcoal");
         for (long balance : new long[]{0, 37}) {
             c.insertEmc(balance, EmcAction.EXECUTE);
@@ -514,7 +519,7 @@ public final class CrateGameTests {
         setSlot(crate, CrateEntity.MODULE, CreateEmc.MODULE.get().getDefaultInstance());
         test.assertFalse(crate.running(), "Installing the module cannot silently start a job");
         crate.toggleRunning();
-        crate.setTarget(ItemStack.EMPTY);
+        crate.setStockTarget(ItemStack.EMPTY);
         test.assertFalse(crate.running(), "Clearing the target stops a job");
         test.succeed();
     }
@@ -582,7 +587,7 @@ public final class CrateGameTests {
 
         test.assertTrue(ItemStack.matches(ItemUtil.getStack(crate.slots(), CrateEntity.STAR), star), "Legacy star slot");
         test.assertTrue(ItemStack.matches(ItemUtil.getStack(crate.slots(), CrateEntity.MODULE), module), "Legacy module slot");
-        test.assertTrue(ItemStack.matches(crate.target(), target) && crate.running(), "Legacy target and running state");
+        test.assertTrue(ItemStack.matches(crate.stockTarget(), target) && ItemStack.matches(crate.supplyTarget(), target) && crate.running(), "Legacy target and running state");
         test.assertValueEqual(total(crate, Items.IRON_INGOT), 64L, "Legacy storage");
         test.assertTrue(ItemUtil.getStack(crate.slots(), 27).isEmpty(), "Expansion starts with empty storage slots");
 
@@ -595,7 +600,7 @@ public final class CrateGameTests {
         }
         crate.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registries, crate.saveWithoutMetadata(registries)));
         test.assertValueEqual(total(crate, Items.GOLD_INGOT), 64L, "Expanded storage survives a save and reload");
-        test.assertTrue(crate.hasModule() && ItemStack.matches(crate.target(), target), "Current slots survive a save and reload");
+        test.assertTrue(crate.hasModule() && ItemStack.matches(crate.stockTarget(), target), "Current slots survive a save and reload");
 
         var menu = new CrateMenu(1, test.makeMockPlayer(GameType.SURVIVAL).getInventory(), crate);
         var first = menu.getSlot(0);
@@ -737,7 +742,7 @@ public final class CrateGameTests {
         });
         test.succeedWhen(() -> {
             test.assertBlockPresent(Blocks.CRAFTING_TABLE, destination);
-            test.assertTrue(c.snapshot().stock().isEmpty() && c.target().is(Items.DIAMOND), "One log, no change to standalone target");
+            test.assertTrue(c.snapshot().stock().isEmpty() && c.stockTarget().is(Items.DIAMOND), "One log, no change to standalone target");
             test.assertTrue(c.learning().test(ItemInfo.fromItem(Items.OAK_PLANKS))
                     && c.learning().test(ItemInfo.fromItem(Items.CRAFTING_TABLE)), "Learn the committed chain");
         });
@@ -909,12 +914,12 @@ public final class CrateGameTests {
     public static void cyclesAndLimitsAreNotLeaves(GameTestHelper test) {
         var c = crate(test, Items.STRUCTURE_BLOCK).crate;
         setSlot(c, CrateEntity.MODULE, CreateEmc.MODULE.toStack());
-        setSlot(c, 0, c.target().copy());
+        setSlot(c, 0, c.stockTarget().copy());
         var p = c.planner();
         var target = ItemInfo.fromItem(Items.STRUCTURE_BLOCK);
         var stock = c.snapshot();
-        test.assertTrue(p.acquire(stock, c.target(), 1, false).stock().isEmpty(), "An existing unit can be delivered");
-        test.assertTrue(p.supply(stock, target, 1, false) == null && p.craftOnce(stock, c.target()) == null,
+        test.assertTrue(p.acquire(stock, c.stockTarget(), 1, false).stock().isEmpty(), "An existing unit can be delivered");
+        test.assertTrue(p.supply(stock, target, 1, false) == null && p.craftOnce(stock, c.stockTarget()) == null,
                 "Existing copies cannot seed a circular order");
         var loop = p.supply(stock, target, 1, true);
         test.assertTrue(loop.blocked().containsValue(CraftingPlanner.Problem.CYCLE) && !c.commit(loop), "Identify a closed loop");
@@ -929,7 +934,7 @@ public final class CrateGameTests {
             Rules.depth.set(depth);
         }
         setSlot(c, 1, new ItemStack(Items.SPAWNER));
-        var retry = p.craftOnce(c.snapshot(), c.target());
+        var retry = p.craftOnce(c.snapshot(), c.stockTarget());
         test.assertTrue(retry != null && c.commit(retry) && total(c, Items.STRUCTURE_BLOCK) == 2, "A new input breaks the loop");
         test.succeed();
     }
@@ -941,13 +946,13 @@ public final class CrateGameTests {
         for (int i = 2; i < CrateEntity.STORAGE; i++) setSlot(c, i, new ItemStack(Items.BEDROCK, 64));
         setSlot(c, 0, new ItemStack(Items.HONEY_BOTTLE, 2));
         setSlot(c, 1, new ItemStack(Items.DEBUG_STICK));
-        var preview = c.planner().craftOnce(c.snapshot(), c.target(), true, c::canFit);
-        var plan = c.planner().craftOnce(c.snapshot(), c.target(), false, c::canFit);
+        var preview = c.planner().craftOnce(c.snapshot(), c.stockTarget(), true, c::canFit);
+        var plan = c.planner().craftOnce(c.snapshot(), c.stockTarget(), false, c::canFit);
         test.assertTrue(plan != null && preview.stock().equals(plan.stock()) && !plan.stock().containsKey(ItemInfo.fromItem(Items.GLASS_BOTTLE)),
                 "Choose a recipe whose returns fit");
         TechnologyData.get(test.getLevel()).unlock(f.owner, Tech.PRESS);
         test.assertFalse(c.commit(plan), "Reject a plan after the personal recipe index changes");
-        test.assertTrue(c.commit(c.planner().craftOnce(c.snapshot(), c.target(), false, c::canFit)), "Replan on current permissions");
+        test.assertTrue(c.commit(c.planner().craftOnce(c.snapshot(), c.stockTarget(), false, c::canFit)), "Replan on current permissions");
         test.assertTrue(total(c, Items.HONEY_BOTTLE) == 2 && total(c, Items.COMMAND_BLOCK) == 1, "Only use the second recipe");
         test.succeed();
     }
@@ -971,18 +976,125 @@ public final class CrateGameTests {
         test.succeed();
     }
 
+    // A structure captured from 1.1.8 before changing the save format. Rows are
+    // empty / menu only / lid only, then different / equal / stopped targets.
+    public static void crateUpgrade118(GameTestHelper test) {
+        var registry = test.getLevel().registryAccess();
+        // Place during the assertion tick. A running order can otherwise execute
+        // during GameTest setup when the old owner's knowledge is already loaded.
+        var level = test.getLevel();
+        var origin = test.absolutePos(CRATE);
+        var sample = level.getServer().getStructureTemplateManager().get(id("crate_118")).orElseThrow();
+        test.assertTrue(sample.placeInWorld(level, origin, origin,
+                new StructurePlaceSettings(), net.minecraft.util.RandomSource.create(42L), 2),
+                "Load 1.1.8 crate sample");
+        var owner = UUID.fromString("e273b1c2-e3d4-42e5-8d4c-ab7ba3279b30");
+        for (int i = 0; i < 6; i++) {
+            var box = test.getBlockEntity(CRATE.offset(i % 3, 0, i / 3), CrateEntity.class);
+            var output = i == 0 ? Items.AIR : i == 1 || i == 4 ? Items.STONE : Items.DIAMOND;
+            var order = i == 0 || i == 2 ? Items.AIR : Items.STONE;
+            var saved = box.saveWithoutMetadata(registry);
+            for (int pass = 0; pass < 2; pass++) {
+                box.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registry, saved));
+                var next = box.saveWithoutMetadata(registry);
+                test.assertValueEqual(next, saved, "Idempotent migration " + i);
+                test.assertValueEqual(next.read("Owner", net.minecraft.core.UUIDUtil.CODEC).orElseThrow(), owner, "Original owner");
+                test.assertTrue(box.supplyTarget().getItem() == output && box.stockTarget().getItem() == order, "Targets " + i);
+                test.assertTrue(box.running() == (i == 3 || i == 4) && box.hasModule() == (i >= 3), "Continuous order " + i);
+                test.assertValueEqual(box.getStoredEmc(), i == 0 ? 0L : 20000L, "No migration charge");
+                if (i >= 3) {
+                    test.assertTrue(ItemStack.matches(ItemUtil.getStack(box.slots(), 53), new ItemStack(Items.IRON_INGOT, 17)),
+                            "Keep last slot");
+                    test.assertValueEqual(box.availableEmc(), 20900L, "Keep charged star");
+                    test.assertValueEqual(box.snapshot().balances().get(ItemInfo.fromItem(Items.COAL)),
+                            new com.yaskulsky.equivox.shaded.org.apache.commons.math3.fraction.BigFraction(3, 7), "Keep credits");
+                }
+                saved = next;
+            }
+            if (i == 5) test.assertValueEqual(box.automation(Direction.SOUTH).size(), 54, "Cannon sees physical stock only");
+            if (i == 3) {
+                Knowledge.learn(test.getLevel(), owner, Set.of(ItemInfo.fromItem(Items.DIAMOND), ItemInfo.fromItem(Items.STONE)));
+                test.assertTrue(box.automation(null).getResource(54).is(Items.DIAMOND), "Original external output");
+                box.setSupplyTarget(ItemStack.EMPTY);
+                box.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registry, box.saveWithoutMetadata(registry)));
+                test.assertTrue(box.running() && box.stockTarget().is(Items.STONE) && box.automation(null).getResource(54).isEmpty(),
+                        "Clearing supply cannot revive an old target or stop the order");
+            }
+        }
+        var cleared = test.getBlockEntity(CRATE.offset(0, 0, 1), CrateEntity.class);
+        var same = test.getBlockEntity(CRATE.offset(1, 0, 1), CrateEntity.class);
+        var stopped = test.getBlockEntity(CRATE.offset(2, 0, 1), CrateEntity.class);
+        test.runAfterDelay(20, () -> {
+            long cost = same.prices().exchange(ItemInfo.fromItem(Items.STONE));
+            for (var box : List.of(cleared, same)) {
+                test.assertValueEqual(total(box, Items.STONE), 2L, "One batch per ten ticks after migration");
+                test.assertValueEqual(box.getStoredEmc(), 20000L - 2 * cost, "Only two batches paid");
+            }
+            test.assertValueEqual(stopped.getStoredEmc(), 20000L, "Idle order stays idle");
+            test.succeed();
+        });
+    }
+
+    public static void crateSupplyAndStockAreIndependent(GameTestHelper test) {
+        test.setBlock(CRATE, CreateEmc.CRATE.get());
+        var box = test.getBlockEntity(CRATE, CrateEntity.class);
+        var player = test.makeMockPlayer(GameType.SURVIVAL);
+        player.setPos(net.minecraft.world.phys.Vec3.atCenterOf(box.getBlockPos()));
+        box.claim(player);
+        var menu = new CrateMenu(1, player.getInventory(), box);
+        var diamond = ItemInfo.fromItem(Items.DIAMOND);
+        var stone = ItemInfo.fromItem(Items.STONE);
+        Knowledge.learn(test.getLevel(), player.getUUID(), Set.of(diamond, stone));
+        box.insertEmc(100000, EmcAction.EXECUTE);
+        var output = box.automation(Direction.DOWN);
+        test.assertTrue(box.setSupplyTarget(stone.createStack()) && menu.getSlot(CrateEntity.SUPPLY).getItem().is(Items.STONE),
+                "Lid updates the menu");
+        menu.setCarried(new ItemStack(Items.DIAMOND, 8));
+        menu.clicked(CrateEntity.SUPPLY, 0, ContainerInput.PICKUP, player);
+        test.assertTrue(box.supplyTarget().is(Items.DIAMOND) && menu.getCarried().getCount() == 8 && box.stockTarget().isEmpty(),
+                "Menu updates the lid without consuming the sample");
+        menu.setCarried(stone.createStack());
+        menu.clicked(CrateEntity.STOCK, 0, ContainerInput.PICKUP, player);
+        menu.setCarried(ItemStack.EMPTY);
+        menu.clickMenuButton(player, CrateMenu.BUY_ONE);
+        menu.clickMenuButton(player, CrateMenu.BUY_STACK);
+        menu.clickMenuButton(player, CrateMenu.TOGGLE_CRAFT);
+        test.assertTrue(total(box, Items.STONE) == 65 && !box.running() && output.getResource(54).is(Items.DIAMOND),
+                "Direct restocking without a module does not change supply");
+        long before = 100000 - 65 * box.prices().exchange(stone);
+        for (int i = 0; i <= 100; i++) {
+            test.assertValueEqual(box.getStoredEmc(), before, "No simulation charge");
+            try (var tx = Transaction.openRoot()) {
+                test.assertValueEqual(output.extract(54, ItemResource.of(Items.DIAMOND), 3, tx), 3, "Supply three");
+                if (i == 100) tx.commit();
+            }
+        }
+        test.assertValueEqual(box.getStoredEmc(), before - 3 * box.prices().exchange(diamond), "One real extraction");
+        menu.clicked(CrateEntity.SUPPLY, 1, ContainerInput.PICKUP, player);
+        test.assertTrue(output.getResource(54).isEmpty() && box.supplyTarget().isEmpty() && box.stockTarget().is(Items.STONE),
+                "No fallback to the order");
+        box.setSupplyTarget(new ItemStack(Items.DIAMOND));
+        setSlot(box, CrateEntity.MODULE, CreateEmc.MODULE.toStack());
+        menu.clickMenuButton(player, CrateMenu.TOGGLE_CRAFT);
+        test.assertTrue(box.running(), "Start continuous stocking");
+        menu.clicked(CrateEntity.STOCK, 1, ContainerInput.PICKUP, player);
+        test.assertTrue(!box.running() && box.stockTarget().isEmpty() && output.getResource(54).is(Items.DIAMOND),
+                "Cancelling an order leaves the output active");
+        test.succeed();
+    }
+
     public static void markedOutputSurvivesReloadAndResumesAfterRefill(GameTestHelper test) {
         var f = crate(test, Items.STONE);
         var crate = f.crate;
         var sample = new ItemStack(Items.DIAMOND, 8);
         var diamond = ItemInfo.fromStack(sample);
         long price = crate.prices().exchange(diamond);
-        test.assertTrue(crate.setOutputMark(sample), "Mark diamonds");
+        test.assertTrue(crate.setSupplyTarget(sample), "Mark diamonds");
         test.assertValueEqual(sample.getCount(), 8, "Keep the sample");
-        test.assertFalse(crate.setOutputMark(new ItemStack(Items.BARRIER)), "Reject items without EMC");
+        test.assertFalse(crate.setSupplyTarget(new ItemStack(Items.BARRIER)), "Reject items without EMC");
         var registries = test.getLevel().registryAccess();
         crate.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registries, crate.saveWithoutMetadata(registries)));
-        test.assertTrue(crate.target().is(Items.STONE), "Keep the crafting target");
+        test.assertTrue(crate.stockTarget().is(Items.STONE), "Keep the crafting target");
         var output = crate.automation(Direction.DOWN);
         int slot = CrateEntity.STORAGE;
         crate.insertEmc(price * 2 + 1, EmcAction.EXECUTE);
@@ -1003,7 +1115,7 @@ public final class CrateGameTests {
             test.assertValueEqual(output.extract(slot, ItemResource.of(Items.DIAMOND), 1, transaction), 1, "Resume after refill");
             transaction.commit();
         }
-        crate.setOutputMark(ItemStack.EMPTY);
+        crate.setSupplyTarget(ItemStack.EMPTY);
         crate.insertEmc(price, EmcAction.EXECUTE);
         test.assertFalse(output.getResource(slot).equals(ItemResource.of(Items.DIAMOND)), "Clear the mark");
         test.succeed();
@@ -1126,16 +1238,16 @@ public final class CrateGameTests {
         setSlot(crate, 0, AllItems.ANDESITE_ALLOY.asStack(16));
         setSlot(crate, 1, new ItemStack(Items.OAK_PLANKS, 4));
         setSlot(crate, 2, new ItemStack(Items.STONE));
-        test.assertTrue(crate.planner().previewCraft(crate.snapshot(), crate.target()) == null,
+        test.assertTrue(crate.planner().previewCraft(crate.snapshot(), crate.stockTarget()) == null,
                 "Mechanical recipes must not appear in workbench previews");
-        test.assertTrue(crate.planner().craftOnce(crate.snapshot(), crate.target()) == null,
+        test.assertTrue(crate.planner().craftOnce(crate.snapshot(), crate.stockTarget()) == null,
                 "A full set of mechanical ingredients must not enable standalone crafting");
         BlockPos destination = new BlockPos(5, 1, 5);
         var cannon = loadBlueprint(test, destination, AllBlocks.CRUSHING_WHEEL.get(), "crushing_wheel.nbt");
         test.runAfterDelay(5, () -> {
             var book = cannon.checklist.createWrittenBook().get(DataComponents.WRITTEN_BOOK_CONTENT);
             test.assertTrue(book.pages().stream().anyMatch(page -> page.raw().getString()
-                    .contains(crate.target().getHoverName().getString() + "\n x1 |")), "Book must list one finished wheel");
+                    .contains(crate.stockTarget().getHoverName().getString() + "\n x1 |")), "Book must list one finished wheel");
             cannon.inventory.setStackInSlot(4, new ItemStack(Items.GUNPOWDER));
             cannon.state = SchematicannonBlockEntity.State.RUNNING;
         });
@@ -1200,7 +1312,7 @@ public final class CrateGameTests {
         test.assertValueEqual(estimate.emc(), BigInteger.valueOf(Knowledge.value(redstone)), "Cost of the learned material");
         test.assertValueEqual(total(crate, Items.DEBUG_STICK), 1L, "The checklist must leave inventory intact");
         setSlot(crate, 1, new ItemStack(Items.KNOWLEDGE_BOOK));
-        State preview = crate.planner().previewCraft(crate.snapshot(), crate.target());
+        State preview = crate.planner().previewCraft(crate.snapshot(), crate.stockTarget());
         test.assertTrue(preview != null, "A supported recipe can be previewed when ingredients are missing");
         test.assertValueEqual(preview.missing().get(base), 2L, "Preview still plans a new batch when the target is already in storage");
         test.assertValueEqual(preview.cost(), estimate.emc(), "Preview includes the EMC for the learned ingredient");
@@ -1340,10 +1452,10 @@ public final class CrateGameTests {
         setSlot(c, 1, new ItemStack(Items.COPPER_INGOT));
         setSlot(c, 2, new ItemStack(Items.CHARCOAL));
         data.unlock(f.owner, Tech.PRESS);
-        test.assertTrue(c.planner().craftOnce(c.snapshot(), c.target()) == null, "Locked mixer");
+        test.assertTrue(c.planner().craftOnce(c.snapshot(), c.stockTarget()) == null, "Locked mixer");
         test.assertValueEqual(total(c, Items.COPPER_INGOT), 1L, "Failed plan is atomic");
         data.unlock(f.owner, Tech.MIX);
-        var plan = c.planner().craftOnce(c.snapshot(), c.target());
+        var plan = c.planner().craftOnce(c.snapshot(), c.stockTarget());
         test.assertTrue(plan != null && c.commit(plan), "Multi-step manufacturing");
         test.assertValueEqual(total(c, AllItems.BRASS_SHEET.get()), 1L, "One pressed sheet");
         test.assertValueEqual(total(c, AllItems.BRASS_INGOT.get()), 1L, "Keep second ingot");
@@ -1355,8 +1467,8 @@ public final class CrateGameTests {
         test.assertValueEqual(c.snapshot().balances(), credits, "Fractional fuel survives a reload");
         setSlot(c, 4, AllItems.ZINC_INGOT.asStack());
         setSlot(c, 5, new ItemStack(Items.COPPER_INGOT));
-        c.setTarget(AllItems.BRASS_INGOT.asStack());
-        var next = c.planner().craftOnce(c.snapshot(), c.target());
+        c.setStockTarget(AllItems.BRASS_INGOT.asStack());
+        var next = c.planner().craftOnce(c.snapshot(), c.stockTarget());
         test.assertTrue(next != null && c.commit(next), "Saved credit powers the next batch without another charcoal");
         test.assertValueEqual(total(c, AllItems.BRASS_INGOT.get()), 3L, "Two additional ingots");
         test.assertTrue(!c.snapshot().balances().equals(credits), "Second batch spends stored credit");
@@ -1469,7 +1581,7 @@ public final class CrateGameTests {
         setSlot(c, 0, new ItemStack(Items.COBBLESTONE, 20));
         setSlot(c, 1, new ItemStack(Items.BUCKET));
         setSlot(c, 2, AllItems.BLAZE_CAKE.asStack());
-        var plan = c.planner().craftOnce(c.snapshot(), c.target());
+        var plan = c.planner().craftOnce(c.snapshot(), c.stockTarget());
         test.assertTrue(plan != null && c.commit(plan), "Use stored cake");
         test.assertValueEqual(total(c, Items.LAVA_BUCKET), 1L, "Bucket of lava");
         test.assertValueEqual(total(c, Items.BUCKET), 0L, "No shell duplication");
@@ -1484,7 +1596,7 @@ public final class CrateGameTests {
         setSlot(c, CrateEntity.MODULE, CreateEmc.MODULE.get().getDefaultInstance());
         setSlot(c, 0, new ItemStack(Items.HONEY_BOTTLE, 4));
         setSlot(c, 1, new ItemStack(Items.BUCKET));
-        var plan = c.planner().craftOnce(c.snapshot(), c.target());
+        var plan = c.planner().craftOnce(c.snapshot(), c.stockTarget());
         test.assertTrue(plan != null && c.commit(plan), "Drain into a bucket");
         test.assertValueEqual(total(c, Items.GLASS_BOTTLE), 4L, "Four bottles returned exactly once");
         test.assertValueEqual(total(c, honey), 1L, "One honey bucket");
@@ -1502,13 +1614,13 @@ public final class CrateGameTests {
         setSlot(c, 2, AllBlocks.LARGE_COGWHEEL.asStack(5));
         setSlot(c, 3, new ItemStack(Items.IRON_NUGGET, 5));
         var p = c.prices();
-        var r = p.routes(ItemInfo.fromItem(c.target().getItem())).stream()
+        var r = p.routes(ItemInfo.fromItem(c.stockTarget().getItem())).stream()
                 .filter(route -> (route.required() & Tech.ASSEMBLY.bit()) != 0).findFirst().orElseThrow();
         var full = r.cost(p::value);
         test.assertTrue(full != null, "Assembly components have EMC");
         var surcharge = Route.ceil(full.divide(4));
         c.insertEmc(surcharge.longValueExact(), EmcAction.EXECUTE);
-        var plan = c.planner().craftOnce(c.snapshot(), c.target());
+        var plan = c.planner().craftOnce(c.snapshot(), c.stockTarget());
         test.assertTrue(plan != null && c.commit(plan), "Expected-cost assembly");
         test.assertValueEqual(plan.cost(), surcharge, "One 25% supplement for 80% success");
         test.assertValueEqual(c.snapshot().stock().size(), 1, "No failure rewards or transitional items");
@@ -1523,7 +1635,7 @@ public final class CrateGameTests {
         setSlot(c, CrateEntity.MODULE, CreateEmc.MODULE.get().getDefaultInstance());
         setSlot(c, 0, AllItems.ROSE_QUARTZ.asStack());
         setSlot(c, 1, AllItems.SAND_PAPER.asStack());
-        var plan = c.planner().craftOnce(c.snapshot(), c.target());
+        var plan = c.planner().craftOnce(c.snapshot(), c.stockTarget());
         test.assertTrue(plan != null && c.commit(plan), "Polish with sandpaper");
         test.assertTrue(c.snapshot().stock().keySet().stream().anyMatch(i ->
                 i.createStack().is(AllItems.SAND_PAPER.get()) && i.createStack().getDamageValue() == 1),
@@ -1671,9 +1783,9 @@ public final class CrateGameTests {
         setSlot(c, CrateEntity.MODULE, CreateEmc.MODULE.get().getDefaultInstance());
         Knowledge.learn(level, f.owner, Set.of(ItemInfo.fromItem(Items.RED_SAND)));
         c.insertEmc(27, EmcAction.EXECUTE);
-        test.assertTrue(c.planner().craftOnce(c.snapshot(), c.target()) == null, "No cheap virtual red sand washing");
+        test.assertTrue(c.planner().craftOnce(c.snapshot(), c.stockTarget()) == null, "No cheap virtual red sand washing");
         setSlot(c, 0, new ItemStack(Items.GOLD_INGOT));
-        var plan = c.planner().craftOnce(c.snapshot(), c.target());
+        var plan = c.planner().craftOnce(c.snapshot(), c.stockTarget());
         test.assertTrue(plan != null && c.commit(plan), "Existing ingots can still be unpacked");
         test.assertValueEqual(total(c, Items.GOLD_NUGGET), 9L, "All nuggets returned");
         test.succeed();
@@ -1690,7 +1802,8 @@ public final class CrateGameTests {
                 .min(java.util.Comparator.comparing(ItemInfo::toString)).orElseThrow();
         long price = prices.exchange(item);
         Knowledge.learn(level, f.owner, Set.of(item));
-        f.crate.setTarget(item.createStack());
+        f.crate.setStockTarget(item.createStack());
+        f.crate.setSupplyTarget(item.createStack());
         f.crate.insertEmc(price * 3, EmcAction.EXECUTE);
         var hopper = f.crate.automation(Direction.UP);
         java.util.function.Supplier<ItemStack> extract = () -> {
@@ -1749,7 +1862,8 @@ public final class CrateGameTests {
         CrateEntity crate = test.getBlockEntity(CRATE, CrateEntity.class);
         var player = test.makeMockPlayer(GameType.SURVIVAL);
         crate.claim(player);
-        crate.setTarget(new ItemStack(target));
+        crate.setStockTarget(new ItemStack(target));
+        crate.setSupplyTarget(new ItemStack(target));
         return new Fixture(crate, player.getUUID());
     }
 

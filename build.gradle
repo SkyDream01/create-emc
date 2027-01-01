@@ -88,6 +88,7 @@ neoForge {
             client()
             loadedMods = [neoForge.mods.create_emc_clienttest]
             gameDirectory = file('build/client-test')
+            systemProperty 'create_emc.testLanguage', project.providers.gradleProperty('clientTestLanguage').getOrElse('zh_cn')
             systemProperty 'create_emc.backpackTest', project.providers.gradleProperty('backpackClientTest').getOrElse('false')
             if (project.hasProperty('backpackClientTest')) programArguments.addAll('--width', '960', '--height', '540')
             else programArguments.addAll('--width', '640', '--height', '360')

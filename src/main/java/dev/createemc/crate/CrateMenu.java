@@ -22,7 +22,7 @@ public final class CrateMenu extends AbstractContainerMenu {
     public static final int BUY_ONE = 0;
     public static final int BUY_STACK = 1;
     public static final int TOGGLE_CRAFT = 2;
-    static final int WIDTH = 230;
+    static final int WIDTH = 306;
     static final int SLOT_PITCH = 18;
     private static final int COLUMNS = 9;
     static final int GRID_X = (WIDTH - COLUMNS * SLOT_PITCH) / 2 + 1;
@@ -32,6 +32,7 @@ public final class CrateMenu extends AbstractContainerMenu {
     static final int PLAYER_Y = STORAGE_Y + STORAGE_HEIGHT + 13;
     static final int HEIGHT = PLAYER_Y + 78;
     private final CrateEntity crate;
+    private final DataSlot supplyState = DataSlot.standalone();
     private final DataSlot running = DataSlot.standalone();
     private final DataSlot status = DataSlot.standalone();
     private long currentEmc;
@@ -48,12 +49,14 @@ public final class CrateMenu extends AbstractContainerMenu {
         for (int i = 0; i < CrateEntity.STORAGE; i++) {
             addSlot(new ResourceHandlerSlot(slots, slots::set, i, GRID_X + i % COLUMNS * SLOT_PITCH, STORAGE_Y + i / COLUMNS * SLOT_PITCH));
         }
-        addSlot(new ResourceHandlerSlot(slots, slots::set, CrateEntity.STAR, 14, 14));
-        addSlot(new ResourceHandlerSlot(slots, slots::set, CrateEntity.MODULE, 174, 14));
-        addSlot(new ResourceHandlerSlot(slots, slots::set, CrateEntity.TARGET, 201, 14) {
-            @Override public boolean mayPlace(ItemStack stack) { return false; }
-            @Override public boolean mayPickup(Player player) { return false; }
-        });
+        addSlot(new ResourceHandlerSlot(slots, slots::set, CrateEntity.STAR, 168, 14));
+        addSlot(new ResourceHandlerSlot(slots, slots::set, CrateEntity.MODULE, 168, 38));
+        for (int index : new int[]{CrateEntity.STOCK, CrateEntity.SUPPLY}) {
+            addSlot(new ResourceHandlerSlot(slots, slots::set, index, 92, index == CrateEntity.STOCK ? 38 : 14) {
+                @Override public boolean mayPlace(ItemStack stack) { return false; }
+                @Override public boolean mayPickup(Player player) { return false; }
+            });
+        }
 
         for (int i = 0; i < Inventory.INVENTORY_SIZE - COLUMNS; i++) {
             addSlot(new Slot(inventory, i + COLUMNS, GRID_X + i % COLUMNS * SLOT_PITCH, PLAYER_Y + i / COLUMNS * SLOT_PITCH));
@@ -71,6 +74,7 @@ public final class CrateMenu extends AbstractContainerMenu {
         }
         addDataSlot(running);
         addDataSlot(status);
+        addDataSlot(supplyState);
     }
 
     @Override public void broadcastChanges() {
@@ -78,6 +82,7 @@ public final class CrateMenu extends AbstractContainerMenu {
             currentEmc = crate.availableEmc();
             running.set(crate.running() ? 1 : 0);
             status.set(crate.status());
+            supplyState.set(supplyStatus());
         }
         super.broadcastChanges();
     }
@@ -86,7 +91,26 @@ public final class CrateMenu extends AbstractContainerMenu {
     public boolean running() { return running.get() != 0; }
     public int status() { return status.get(); }
     public boolean hasModule() { return getSlot(CrateEntity.MODULE).hasItem(); }
-    public boolean hasTarget() { return getSlot(CrateEntity.TARGET).hasItem(); }
+    private int supplyStatus() {
+        if (crate.supplyTarget().isEmpty()) return 0;
+        var item = ItemInfo.fromStack(crate.supplyTarget());
+        long cost = crate.prices().exchange(item);
+        if (cost <= 0) return 1;
+        if (!crate.learning().test(item)) return 2;
+        return cost > currentEmc ? 3 : 4;
+    }
+
+    String supplyLabel() {
+        return switch (supplyState.get()) {
+            case 1 -> "no_price";
+            case 2 -> "unlearned";
+            case 3 -> "low_emc";
+            case 4 -> "ready";
+            default -> "unset";
+        };
+    }
+
+    public boolean hasStockTarget() { return getSlot(CrateEntity.STOCK).hasItem(); }
 
     @Override public boolean stillValid(Player player) { return crate == null || crate.canUse(player); }
 
@@ -103,7 +127,7 @@ public final class CrateMenu extends AbstractContainerMenu {
 
     public void selectTarget(ServerPlayer player, SetTargetPayload request) {
         if (crate == null || !stillValid(player)) return;
-        previewRequest = request;
+        previewRequest = request.supply() ? null : request;
         sendPreview(player, request, true);
     }
 
@@ -117,9 +141,11 @@ public final class CrateMenu extends AbstractContainerMenu {
         Component summary;
         if (item == Items.AIR || !item.isEnabled(player.level().enabledFeatures())) {
             summary = previewText("unknown_item");
+        } else if (request.supply()) {
+            summary = CrateBlock.setSupply(crate, item.getDefaultInstance());
         } else {
             var target = item.getDefaultInstance();
-            if (select) crate.setTarget(target);
+            if (select) crate.setStockTarget(target);
             var plan = crate.previewCraft(target);
             if (plan == null) {
                 var info = ItemInfo.fromStack(target);
@@ -182,10 +208,15 @@ public final class CrateMenu extends AbstractContainerMenu {
     }
 
     @Override public void clicked(int slot, int button, ContainerInput type, Player player) {
-        if (slot == CrateEntity.TARGET) {
-            if (crate != null && stillValid(player) && type == ContainerInput.PICKUP) {
-                if (button == 1) crate.setTarget(ItemStack.EMPTY);
-                else if (!getCarried().isEmpty()) crate.setTarget(getCarried());
+        if (!stillValid(player)) return;
+        if (slot == CrateEntity.STOCK || slot == CrateEntity.SUPPLY) {
+            if (crate == null || type != ContainerInput.PICKUP) return;
+            if (button != 1 && (button != 0 || getCarried().isEmpty())) return;
+            var sample = button == 1 ? ItemStack.EMPTY : getCarried();
+            if (slot == CrateEntity.SUPPLY) player.sendOverlayMessage(CrateBlock.setSupply(crate, sample));
+            else {
+                previewRequest = null;
+                crate.setStockTarget(sample);
             }
             return;
         }
@@ -193,7 +224,7 @@ public final class CrateMenu extends AbstractContainerMenu {
     }
 
     @Override public ItemStack quickMoveStack(Player player, int slotIndex) {
-        if (slotIndex == CrateEntity.TARGET) return ItemStack.EMPTY;
+        if (!stillValid(player) || slotIndex == CrateEntity.STOCK || slotIndex == CrateEntity.SUPPLY) return ItemStack.EMPTY;
         Slot slot = getSlot(slotIndex);
         if (!slot.hasItem()) return ItemStack.EMPTY;
         ItemStack stack = slot.getItem();

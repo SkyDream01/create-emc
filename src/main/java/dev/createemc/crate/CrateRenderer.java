@@ -28,7 +28,7 @@ final class CrateRenderer implements BlockEntityRenderer<CrateEntity, CrateRende
     @Override public void extractRenderState(CrateEntity crate, State state, float tick, Vec3 camera,
                                               ModelFeatureRenderer.CrumblingOverlay overlay) {
         BlockEntityRenderer.super.extractRenderState(crate, state, tick, camera, overlay);
-        items.updateForTopItem(state.mark, crate.outputMark(), ItemDisplayContext.GUI, crate.getLevel(), null, 0);
+        items.updateForTopItem(state.mark, crate.supplyTarget(), ItemDisplayContext.GUI, crate.getLevel(), null, 0);
     }
 
     @Override public void submit(State state, PoseStack pose, SubmitNodeCollector collector, CameraRenderState camera) {

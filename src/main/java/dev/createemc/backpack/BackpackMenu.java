@@ -242,7 +242,7 @@ public final class BackpackMenu extends AbstractContainerMenu {
     void transfer(ServerPlayer player, BackpackNetwork.Transfer msg) {
         if (!accept(player, msg.session(), msg.sequence())) return;
         int slot = msg.slot();
-        boolean cursor = slot == CURSOR || slot == RECYCLE;
+        boolean cursor = slot == RECYCLE;
         if (storageView != msg.storage() || slot == lockedSlot()
                 || !(playerSlot(slot) || (storageView ? cargoSlot(slot) : cursor))
                 || !cursor && (!getCarried().isEmpty() || !getSlot(slot).mayPickup(player))
@@ -314,10 +314,8 @@ public final class BackpackMenu extends AbstractContainerMenu {
         var old = stack.copy();
         if (playerSlot(index) || cargoSlot(index)) {
             if (!getCarried().isEmpty()) return ItemStack.EMPTY;
-            if (storageView) return moveCargo(p, index, false) ? old : ItemStack.EMPTY;
-            // Vanilla repeats quick moves while the same item remains. A sale is a single transaction.
-            if (p instanceof ServerPlayer sp) sell(sp, index, false);
-            return ItemStack.EMPTY;
+            // Only a validated Transfer with a matching stack and tab may quick-sell.
+            return storageView && moveCargo(p, index, false) ? old : ItemStack.EMPTY;
         }
         if (!moveItemStackTo(stack, PLAYER, ARMOR, index == 0)) return ItemStack.EMPTY;
         if (index == 0) slot.onQuickCraft(stack, old);

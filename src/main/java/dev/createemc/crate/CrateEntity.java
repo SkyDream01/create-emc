@@ -52,12 +52,13 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
     public static final int STORAGE = 54;
     public static final int STAR = STORAGE;
     public static final int MODULE = STAR + 1;
-    public static final int TARGET = MODULE + 1;
-    public static final int SLOTS = TARGET + 1;
+    public static final int STOCK = MODULE + 1;
+    public static final int SUPPLY = STOCK + 1;
+    public static final int SLOTS = SUPPLY + 1;
     private static final int LEGACY_STORAGE = 27;
 
     private UUID owner;
-    private ItemStack outputMark = ItemStack.EMPTY;
+    private boolean migrationNotice;
     private final Map<ItemInfo, BigFraction> balances = new HashMap<>();
     private long buffer;
     private boolean running;
@@ -79,7 +80,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
             return switch (slot) {
                 case STAR -> resource.toStack(1).getCapability(PECapabilities.EMC_HOLDER_ITEM_CAPABILITY) != null;
                 case MODULE -> resource.is(CreateEmc.MODULE.get());
-                case TARGET -> false;
+                case STOCK, SUPPLY -> false;
                 default -> true;
             };
         }
@@ -87,7 +88,8 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
 
     private final CrateInventory slots = new CrateInventory() {
         @Override protected void onContentsChanged(int slot, ItemStack previous) {
-            if (slot == TARGET || (slot == MODULE && !hasModule())) running = false;
+            if (slot == SUPPLY) return;
+            if (slot == STOCK || (slot == MODULE && !hasModule())) running = false;
             status = 0;
             setChanged();
         }
@@ -111,20 +113,20 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
     }
 
     public ItemStacksResourceHandler slots() { return slots; }
-    public ItemStack target() { return slots.stack(TARGET); }
+    public ItemStack stockTarget() { return slots.stack(STOCK); }
     public boolean hasModule() { return slots.stack(MODULE).is(CreateEmc.MODULE.get()); }
-    ItemStack outputMark() { return outputMark; }
+    public ItemStack supplyTarget() { return slots.stack(SUPPLY); }
 
-    public boolean setOutputMark(ItemStack sample) {
+    public boolean setSupplyTarget(ItemStack sample) {
         if (!(level instanceof ServerLevel server) || isRemoved()) return false;
         if (!sample.isEmpty() && prices().exchange(ItemInfo.fromStack(sample)) <= 0) return false;
-        outputMark = sample.copyWithCount(1);
+        if (ItemStack.isSameItemSameComponents(supplyTarget(), sample)) return true;
+        slots.restore(SUPPLY, sample.copyWithCount(1));
         setChanged();
         server.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), 2);
         return true;
     }
 
-    private ItemStack automationTarget() { return outputMark.isEmpty() ? target() : outputMark; }
     public boolean running() { return running; }
     public int status() { return status; }
     public ResourceHandler<ItemResource> automation(Direction direction) {
@@ -145,12 +147,12 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         }
     }
 
-    public void setTarget(ItemStack item) {
-        if (!ItemStack.isSameItemSameComponents(target(), item)) slots.setStack(TARGET, item.copyWithCount(1));
+    public void setStockTarget(ItemStack item) {
+        if (!ItemStack.isSameItemSameComponents(stockTarget(), item)) slots.setStack(STOCK, item.copyWithCount(1));
     }
 
     public void toggleRunning() {
-        if (hasModule() && !target().isEmpty()) {
+        if (hasModule() && !stockTarget().isEmpty()) {
             running = !running;
             status = 0;
             setChanged();
@@ -158,7 +160,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
     }
 
     public boolean exchangeToStorage(boolean stack) {
-        ItemStack target = target();
+        ItemStack target = stockTarget();
         Exchange exchange = exchange(target, stack ? target.getMaxStackSize() : 1);
         if (exchange == null) return false;
         List<ItemStack> inventory = storage();
@@ -175,9 +177,9 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
     }
 
     public static void tick(Level level, BlockPos pos, BlockState state, CrateEntity crate) {
-        if (!crate.running || level.getGameTime() % 10 != 0 || crate.target().isEmpty() || !crate.hasModule()) return;
+        if (!crate.running || level.getGameTime() % 10 != 0 || crate.stockTarget().isEmpty() || !crate.hasModule()) return;
         var planner = crate.planner();
-        State plan = planner.craftOnce(crate.snapshot(), crate.target(), false, crate::canFit);
+        State plan = planner.craftOnce(crate.snapshot(), crate.stockTarget(), false, crate::canFit);
         if (plan == null) crate.status = planner.noSpace() ? 2 : 1;
         else if (crate.commit(plan)) crate.status = 0;
     }
@@ -334,13 +336,19 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
     @Override public Component getDisplayName() { return Component.translatable("block.create_emc.energy_crate"); }
 
     @Override public AbstractContainerMenu createMenu(int id, Inventory inventory, Player player) {
+        if (!canUse(player)) return null;
+        if (migrationNotice) {
+            player.sendSystemMessage(Component.translatable("create_emc.crate.migrated"));
+            migrationNotice = false;
+            setChanged();
+        }
         return new CrateMenu(id, inventory, this);
     }
 
     @Override public void preRemoveSideEffects(BlockPos position, BlockState state) {
         super.preRemoveSideEffects(position, state);
         if (!(level instanceof ServerLevel)) return;
-        for (int slot = 0; slot < TARGET; slot++) {
+        for (int slot = 0; slot < STOCK; slot++) {
             ItemStack stack = slots.stack(slot);
             if (!stack.isEmpty()) Containers.dropItemStack(level, worldPosition.getX(), worldPosition.getY(), worldPosition.getZ(), stack);
         }
@@ -348,7 +356,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
 
     @Override public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
         var tag = new CompoundTag();
-        tag.store("OutputMark", ItemStack.OPTIONAL_CODEC, registries.createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE), outputMark);
+        tag.store("SupplyTarget", ItemStack.OPTIONAL_CODEC, registries.createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE), supplyTarget());
         return tag;
     }
 
@@ -358,11 +366,14 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
 
     @Override protected void saveAdditional(ValueOutput output) {
         super.saveAdditional(output);
-        output.store("OutputMark", ItemStack.OPTIONAL_CODEC, outputMark);
+        // Ghost samples are settings, never physical inventory or drops.
+        output.store("SupplyTarget", ItemStack.OPTIONAL_CODEC, supplyTarget());
+        output.store("StockTarget", ItemStack.OPTIONAL_CODEC, stockTarget());
+        if (migrationNotice) output.putBoolean("MigrationNotice", true);
         var inventory = output.child("Items");
-        inventory.putInt("Size", SLOTS);
+        inventory.putInt("Size", STOCK);
         var entries = inventory.list("Items", ItemStackWithSlot.CODEC);
-        for (int slot = 0; slot < SLOTS; slot++) {
+        for (int slot = 0; slot < STOCK; slot++) {
             ItemStack stack = slots.stack(slot);
             if (stack.isEmpty()) continue;
             entries.add(new ItemStackWithSlot(slot, stack));
@@ -387,14 +398,30 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
 
     @Override protected void loadAdditional(ValueInput input) {
         super.loadAdditional(input);
-        outputMark = input.read("OutputMark", ItemStack.OPTIONAL_CODEC).orElse(ItemStack.EMPTY);
+        // The client receives only SupplyTarget. A saved empty target is explicit:
+        // never fall back to the stock order after the one-time legacy import.
+        var supply = input.read("SupplyTarget", ItemStack.OPTIONAL_CODEC);
+        var stock = input.read("StockTarget", ItemStack.OPTIONAL_CODEC);
+        boolean upgrading = supply.isEmpty() && stock.isEmpty();
+        ItemStack oldTarget = ItemStack.EMPTY;
         var inventory = input.childOrEmpty("Items");
         boolean legacy = inventory.getIntOr("Size", SLOTS) == LEGACY_STORAGE + 3;
         for (int slot = 0; slot < SLOTS; slot++) slots.restore(slot, ItemStack.EMPTY);
         for (var entry : inventory.listOrEmpty("Items", ItemStackWithSlot.CODEC)) {
             int slot = entry.slot();
             if (legacy && slot >= LEGACY_STORAGE && slot < LEGACY_STORAGE + 3) slot += STORAGE - LEGACY_STORAGE;
-            if (slot >= 0 && slot < SLOTS) slots.restore(slot, entry.stack());
+            if (slot >= 0 && slot < STOCK) slots.restore(slot, entry.stack());
+            else if (slot == STOCK && upgrading) oldTarget = entry.stack();
+        }
+        if (upgrading) {
+            var mark = input.read("OutputMark", ItemStack.OPTIONAL_CODEC).orElse(ItemStack.EMPTY);
+            slots.restore(SUPPLY, (mark.isEmpty() ? oldTarget : mark).copyWithCount(1));
+            slots.restore(STOCK, oldTarget.copyWithCount(1));
+            migrationNotice = !supplyTarget().isEmpty();
+        } else {
+            slots.restore(SUPPLY, supply.orElse(ItemStack.EMPTY).copyWithCount(1));
+            slots.restore(STOCK, stock.orElse(ItemStack.EMPTY).copyWithCount(1));
+            migrationNotice = input.getBooleanOr("MigrationNotice", false);
         }
         balances.clear();
         for (var credit : input.childrenListOrEmpty("ProcessCredits")) {
@@ -409,7 +436,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         }
         owner = input.read("Owner", UUIDUtil.CODEC).orElse(null);
         buffer = Math.max(0, input.getLongOr("Buffer", 0));
-        running = input.getBooleanOr("Running", false) && hasModule() && !target().isEmpty();
+        running = input.getBooleanOr("Running", false) && hasModule() && !stockTarget().isEmpty();
         status = 0;
     }
 
@@ -424,12 +451,12 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         @Override public ItemResource getResource(int slot) {
             if (!active(slot)) return ItemResource.EMPTY;
             if (slot < STORAGE) return slots.getResource(slot);
-            return getAmountAsLong(slot) == 0 ? ItemResource.EMPTY : ItemResource.of(automationTarget());
+            return getAmountAsLong(slot) == 0 ? ItemResource.EMPTY : ItemResource.of(supplyTarget());
         }
         @Override public long getAmountAsLong(int slot) {
             if (!active(slot)) return 0;
             if (slot < STORAGE) return slots.getAmountAsLong(slot);
-            ItemStack item = automationTarget();
+            ItemStack item = supplyTarget();
             Exchange exchange = exchange(item, item.getMaxStackSize());
             return exchange == null ? 0 : exchange.count();
         }
@@ -445,7 +472,7 @@ public final class CrateEntity extends BlockEntity implements MenuProvider, IEmc
         @Override public int extract(int slot, ItemResource resource, int amount, TransactionContext transaction) {
             if (amount <= 0 || resource.isEmpty() || !active(slot)) return 0;
             if (slot < STORAGE) return slots.extract(slot, resource, amount, transaction);
-            ItemStack target = automationTarget();
+            ItemStack target = supplyTarget();
             if (!resource.matches(target)) return 0;
             Exchange exchange = exchange(target, amount);
             return exchange != null && pay(exchange.unitCost() * exchange.count(), transaction) ? exchange.count() : 0;

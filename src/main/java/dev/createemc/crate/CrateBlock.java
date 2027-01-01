@@ -72,8 +72,8 @@ public final class CrateBlock extends BaseEntityBlock {
             if (crate.canUse(player)) {
                 crate.claim(player);
                 ItemStack sample = player.getMainHandItem();
-                if (hitsMark(pos, hit) && (!sample.isEmpty() || !crate.outputMark().isEmpty())) {
-                    player.sendOverlayMessage(markOutput(crate, sample));
+                if (hitsMark(pos, hit) && (!sample.isEmpty() || !crate.supplyTarget().isEmpty())) {
+                    player.sendOverlayMessage(setSupply(crate, sample));
                 } else {
                     serverPlayer.openMenu(crate);
                 }
@@ -91,8 +91,8 @@ public final class CrateBlock extends BaseEntityBlock {
                 && Math.abs(point.z - pos.getZ() - .5) <= .25;
     }
 
-    private static Component markOutput(CrateEntity crate, ItemStack sample) {
-        if (!crate.setOutputMark(sample)) return Component.translatable("create_emc.crate.mark_invalid");
+    static Component setSupply(CrateEntity crate, ItemStack sample) {
+        if (!crate.setSupplyTarget(sample)) return Component.translatable("create_emc.crate.mark_invalid");
         if (sample.isEmpty()) return Component.translatable("create_emc.crate.mark_clear");
         boolean learned = crate.learning().test(ItemInfo.fromStack(sample));
         return Component.translatable(learned ? "create_emc.crate.mark_set" : "create_emc.crate.mark_unlearned",

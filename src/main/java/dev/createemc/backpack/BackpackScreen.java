@@ -12,6 +12,7 @@ import dev.createemc.CreateEmc;
 import dev.createemc.energy.EnergyStore;
 import dev.createemc.tech.Prices;
 import dev.createemc.tech.Tech;
+import dev.createemc.tech.TechBook;
 import dev.createemc.tech.TechProgress;
 import java.math.BigInteger;
 import java.util.*;
@@ -265,10 +266,6 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
         return i < visible.size() ? visible.get(i) : null;
     }
 
-    private boolean overExchange(double x, double y) {
-        return !menu.storageView && x >= leftPos + 8 && x < leftPos + 170 && y >= topPos + 43 && y < topPos + 151;
-    }
-
     private void chargerTooltip(GuiGraphicsExtractor g, int mx, int my) {
         var carried = menu.getCarried();
         var starStack = carried.isEmpty() ? menu.getSlot(CHARGER).getItem() : carried;
@@ -283,7 +280,6 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
             else lines.add(label(carried.isEmpty() ? "reinsert" : "charge_cost", chargeAmount(starStack, menu.balance)));
         } else {
             lines.add(label("charge_help").withStyle(carried.isEmpty() ? ChatFormatting.AQUA : ChatFormatting.RED));
-            lines.add(label("pickup").withStyle(ChatFormatting.GRAY));
         }
         lines.add(label("charge_return").withStyle(ChatFormatting.GRAY));
         g.setTooltipForNextFrame(font, lines, Optional.empty(), mx, my);
@@ -298,15 +294,21 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
     @Override protected List<Component> getTooltipFromContainerItem(ItemStack stack) {
         var lines = new ArrayList<>(super.getTooltipFromContainerItem(stack));
         if (hoveredSlot != null && directSlot(hoveredSlot.index)) {
-            if (menu.storageView) lines.add(label("move").withStyle(ChatFormatting.AQUA));
-            else {
+            if (menu.storageView) {
+                lines.add(label("move").withStyle(ChatFormatting.AQUA));
+                lines.add(label("storage_pickup").withStyle(ChatFormatting.GRAY));
+            } else {
+                lines.add(label("pickup").withStyle(ChatFormatting.GRAY));
+                if (stack.getItem() instanceof TechBook) {
+                    lines.add(label("learn").withStyle(ChatFormatting.GOLD));
+                    return lines;
+                }
                 long unit = payout(Prices.client, stack);
                 var total = BigInteger.valueOf(unit).multiply(BigInteger.valueOf(stack.getCount()));
                 starValue(lines, stack, unit);
                 lines.add(unit > 0 ? label("deposit", total.toString(), unit).withStyle(ChatFormatting.AQUA)
                         : label("no_value").withStyle(ChatFormatting.RED));
             }
-            lines.add(label("pickup").withStyle(ChatFormatting.GRAY));
         }
         return lines;
     }
@@ -316,19 +318,6 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
         int x = mx - leftPos, y = my - topPos;
         if (showSkills) {
             TechProgress.details(g, font, topPos + 45);
-        } else if (overExchange(mx, my) && !menu.getCarried().isEmpty() && !minecraft.hasControlDown()) {
-            var stack = menu.getCarried();
-            long price = payout(Prices.client, stack);
-            var value = BigInteger.valueOf(price).multiply(BigInteger.valueOf(stack.getCount()));
-            var lines = new ArrayList<Component>();
-            lines.add(stack.getHoverName());
-            starValue(lines, stack, price);
-            if (price <= 0) lines.add(label("no_value").withStyle(ChatFormatting.RED));
-            else {
-                lines.add(label("deposit", value.toString(), price).withStyle(ChatFormatting.AQUA));
-                lines.add(label("top_up").withStyle(ChatFormatting.GRAY));
-            }
-            g.setTooltipForNextFrame(font, lines, Optional.empty(), mx, my);
         } else if (hovered != null) {
             var o = hovered;
             var d = o.detail();
@@ -345,7 +334,7 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
             if (!d.missing().isEmpty()) lines.add(label("missing", d.missing().getHoverName(), d.shortage()).withStyle(ChatFormatting.RED));
             if (o.cost().compareTo(menu.balance) > 0) lines.add(label("lack", o.cost().subtract(menu.balance)).withStyle(ChatFormatting.RED));
             lines.add(Component.literal(e.id.toString()).withStyle(ChatFormatting.DARK_GRAY));
-            lines.add(label("clicks").withStyle(ChatFormatting.GRAY));
+            lines.add(label(menu.getCarried().isEmpty() ? "clicks" : "top_up").withStyle(ChatFormatting.GRAY));
             lines.add(label("shortcuts").withStyle(ChatFormatting.GRAY));
             g.setTooltipForNextFrame(font, lines, Optional.empty(), mx, my);
         } else if (x >= 190 && x < 245 && y >= 28 && y < 44) {
@@ -359,8 +348,11 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
             var lines = new ArrayList<Component>();
             long price = payout(Prices.client, stack);
             lines.add(label("recycle"));
-            starValue(lines, stack, price);
-            lines.add(label("payout", price));
+            if (stack.getItem() instanceof TechBook) lines.add(label("learn"));
+            else if (!stack.isEmpty()) {
+                starValue(lines, stack, price);
+                lines.add(price > 0 ? label("payout", price) : label("no_value").withStyle(ChatFormatting.RED));
+            }
             g.setTooltipForNextFrame(font, lines, Optional.empty(), mx, my);
         } else if (hoveredSlot != null && hoveredSlot.index == UPGRADE && !menu.module()) {
             g.setTooltipForNextFrame(font, label("auto_help"), mx, my);
@@ -435,16 +427,12 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
         var slot = slotAt(x, y);
         if (button == MOUSE_BUTTON_LEFT || button == MOUSE_BUTTON_RIGHT) {
             var carried = menu.getCarried();
-            if (!carried.isEmpty() && overExchange(x, y) && !event.hasControlDown()) {
-                transfer(CURSOR, carried, button);
-                return true;
-            }
             if (slot != null && slot.index == RECYCLE && !carried.isEmpty()) {
                 transfer(RECYCLE, carried, button);
                 return true;
             }
             if (slot != null && directSlot(slot.index) && slot.hasItem() && carried.isEmpty()
-                    && (!event.hasControlDown() || event.hasShiftDown())) {
+                    && (event.hasShiftDown() || menu.storageView && !event.hasControlDown())) {
                 transfer(slot.index, slot.getItem(), button);
                 return true;
             }
@@ -454,7 +442,7 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
             consumed = button;
             int dest = toGrid != 0 ? toGrid : event.hasShiftDown() && button == MOUSE_BUTTON_LEFT ? SHIFT : CURSOR;
             if (button == MOUSE_BUTTON_MIDDLE) send(FAVORITE, o.index(), 0);
-            else if (o.count().signum() > 0) {
+            else if (o.count().signum() > 0 && (menu.getCarried().isEmpty() || event.hasControlDown())) {
                 send(button == MOUSE_BUTTON_RIGHT ? ONE : TAKE, o.index(), dest);
                 toGrid = 0;
             }

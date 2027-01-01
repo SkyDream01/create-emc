@@ -23,6 +23,7 @@ import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 final class CrateTargetScreen extends Screen {
     private EditBox search;
     private final CrateMenu menu;
+    private final boolean supply;
     private List<ItemStack> catalog;
     private SearchTree<ItemStack> catalogSearch;
     private String query = "";
@@ -36,14 +37,15 @@ final class CrateTargetScreen extends Screen {
     private int left;
     private int top;
 
-    CrateTargetScreen(CrateMenu menu) {
-        super(text("standalone"));
+    CrateTargetScreen(CrateMenu menu, boolean supply) {
+        super(text(supply ? "supply" : "stock"));
+        this.supply = supply;
         this.menu = menu;
     }
 
     @Override protected void init() {
         panelWidth = Math.min(288, width - 12);
-        panelHeight = Math.min(258, height - 12);
+        panelHeight = Math.min(supply && !selection.isEmpty() ? 119 : 258, height - 12);
         left = (width - panelWidth) / 2;
         top = (height - panelHeight) / 2;
         int footer = top + panelHeight - 28;
@@ -52,7 +54,7 @@ final class CrateTargetScreen extends Screen {
         search = browsing ? addRenderableWidget(new EditBox(font, left + 15, top + 32,
                 panelWidth - 30, 10, text("search_items"))) : null;
         int listTop = top + (browsing ? 50 : 99);
-        rows = addRenderableWidget(new Rows(listTop, footer - (browsing ? 30 : 7) - listTop));
+        rows = supply && !browsing ? null : addRenderableWidget(new Rows(listTop, footer - (browsing ? 30 : 7) - listTop));
         if (search != null) {
             if (catalog == null) {
                 var features = minecraft.level.enabledFeatures();
@@ -109,13 +111,13 @@ final class CrateTargetScreen extends Screen {
         catalogScroll = rows.scrollAmount();
         selection = item;
         int request = menu.beginPreview();
-        ClientPacketDistributor.sendToServer(new SetTargetPayload(menu.containerId, request, BuiltInRegistries.ITEM.getKey(item.getItem())));
+        ClientPacketDistributor.sendToServer(new SetTargetPayload(menu.containerId, request, supply, BuiltInRegistries.ITEM.getKey(item.getItem())));
         rebuildWidgets();
     }
 
     private void showPreview(CraftingPreviewPayload preview) {
         shownPreview = preview;
-        if (preview == null) return;
+        if (preview == null || supply) return;
         for (var material : preview.materials()) {
             var name = text("material_count", material.count(), material.item().getHoverName());
             rows.addItem(material.item(), name, material.status());
@@ -156,7 +158,9 @@ final class CrateTargetScreen extends Screen {
 
     @Override public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float tick) {
         super.extractRenderState(graphics, mouseX, mouseY, tick);
-        graphics.centeredText(font, selection.isEmpty() ? text("choose_item") : title, width / 2, top + 11, GOLD);
+        var current = menu.getSlot(supply ? CrateEntity.SUPPLY : CrateEntity.STOCK).getItem();
+        var heading = text("current", title, current.isEmpty() ? text("unset") : current.getHoverName());
+        graphics.centeredText(font, fit(font, heading, panelWidth - 20), width / 2, top + 11, GOLD);
         if (selection.isEmpty()) {
             if (rows.children().isEmpty()) {
                 graphics.centeredText(font, text("no_search_results"), width / 2, rows.getY() + 12, MUTED);
@@ -169,7 +173,7 @@ final class CrateTargetScreen extends Screen {
         }
         graphics.item(selection, left + 12, top + 31);
         graphics.text(font, fit(font, selection.getHoverName(), panelWidth - 46), left + 34, top + 35, TEXT);
-        var summary = shownPreview == null ? text("preview.loading") : shownPreview.summary();
+        var summary = shownPreview == null ? text(supply ? "setting" : "preview.loading") : shownPreview.summary();
         graphics.textWithWordWrap(font, summary, left + 12, top + 50, panelWidth - 24, TEXT);
         if (shownPreview != null && !shownPreview.materials().isEmpty()) {
             graphics.text(font, text("preview.missing"), left + 12, top + 87, INK, false);

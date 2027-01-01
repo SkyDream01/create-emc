@@ -112,7 +112,7 @@ public final class CreateEmcPonder implements PonderPlugin {
         scene.overlay().showText(135).attachKeyFrame().pointAt(top).placeNearTarget().text("All icons share your balance. At 64 EMC, prices of 1 and 2 show 64 and 32. Spend 16 EMC and both update to 48 and 24.");
         scene.idle(145);
         scene.overlay().showControls(top, Pointing.DOWN, 70).leftClick().withItem(Items.IRON_INGOT.getDefaultInstance());
-        scene.overlay().showText(120).attachKeyFrame().pointAt(top).placeNearTarget().text("In Exchange, click inventory items or offer them on the grid. Left sells the stack and right sells one. Items without EMC stay put.");
+        scene.overlay().showText(120).attachKeyFrame().pointAt(top).placeNearTarget().text("In Exchange, click to pick up items. Click the recycling slot with a stack. Left recycles all, right recycles one.");
         scene.idle(130);
         scene.overlay().showControls(top, Pointing.DOWN, 70).withItem(Items.CHEST.getDefaultInstance());
         scene.overlay().showText(115).attachKeyFrame().pointAt(top).placeNearTarget().text("In Storage, click to transfer items to or from the 27 slots. Ctrl-click to pick up items for crafting, equipping or learning.");
@@ -124,7 +124,7 @@ public final class CreateEmcPonder implements PonderPlugin {
         scene.overlay().showText(115).attachKeyFrame().pointAt(top).placeNearTarget().text("Alt-click a crafting cell, then choose a material. Successful automatic crafts teach valued products and intermediates.");
         scene.idle(125);
         scene.overlay().showControls(top, Pointing.DOWN, 80).withItem(PEItems.KLEIN_STAR_EIN.asStack());
-        scene.overlay().showText(135).attachKeyFrame().pointAt(top).placeNearTarget().text("Ctrl-click a Klein Star and place it beside your EMC balance to charge it. Selling the star counts its base value and stored EMC.");
+        scene.overlay().showText(135).attachKeyFrame().pointAt(top).placeNearTarget().text("Place a Klein Star beside the EMC balance to charge it. Recycling returns its base value and stored EMC.");
         scene.idle(145);
         scene.markAsFinished();
     }
@@ -160,13 +160,13 @@ public final class CreateEmcPonder implements PonderPlugin {
 
         scene.overlay().showControls(crateTop, Pointing.DOWN, 65).withItem(Items.IRON_INGOT.getDefaultInstance());
         scene.overlay().showText(100).attachKeyFrame().pointAt(util.vector().blockSurface(crate, Direction.WEST)).placeNearTarget()
-                .text("Choose a learned item in Standalone Crafting or set it with a sample. The exchange buttons put it into the crate.");
+                .text("Choose a learned item under Stock order. Use the exchange buttons to stock the crate without a module.");
         scene.idle(110);
 
         scene.world().showSection(util.select().position(funnel).add(util.select().position(depot)), Direction.DOWN);
         scene.idle(10);
         scene.overlay().showText(85).attachKeyFrame().pointAt(util.vector().topOf(funnel)).placeNearTarget()
-                .text("An extracting funnel can also request the target item directly. The crate spends EMC as items are taken.");
+                .text("Set Supply on the lid or in the menu. Funnels pay per extraction. Clearing supply leaves stock orders alone.");
         scene.idle(23);
         scene.world().flapFunnel(funnel, true);
         scene.world().createItemOnBeltLike(depot, Direction.NORTH, Items.IRON_INGOT.getDefaultInstance());
@@ -240,12 +240,12 @@ public final class CreateEmcPonder implements PonderPlugin {
 
         scene.overlay().showControls(crateTop, Pointing.DOWN, 65).withItem(Items.IRON_BLOCK.getDefaultInstance());
         scene.overlay().showText(90).attachKeyFrame().pointAt(crateSide).placeNearTarget()
-                .text("Choose a target in Standalone Crafting to see the estimated EMC cost and any missing ingredients.");
+                .text("Select a stock order to preview EMC and missing ingredients. Supply can target another item.");
         scene.idle(100);
 
         scene.overlay().showControls(crateTop, Pointing.DOWN, 65).withItem(Items.IRON_INGOT.getDefaultInstance());
         scene.overlay().showText(100).attachKeyFrame().pointAt(crateSide).placeNearTarget()
-                .text("Click Start Crafting. The crate uses stored ingredients and can spend EMC on learned ingredients. Outputs go into storage.");
+                .text("Start continuous crafting. The crate uses stored ingredients and can buy learned ones. Outputs go into storage.");
         scene.idle(55);
         scene.effects().indicateSuccess(crate);
         scene.idle(55);

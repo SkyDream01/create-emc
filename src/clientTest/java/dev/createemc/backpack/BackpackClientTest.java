@@ -8,6 +8,8 @@ import com.yaskulsky.equivox.api.capabilities.PECapabilities;
 import com.yaskulsky.equivox.gameObjs.registries.PEDataComponentTypes;
 import com.yaskulsky.equivox.gameObjs.registries.PEItems;
 import dev.createemc.CreateEmc;
+import dev.createemc.crate.CrateEntity;
+import dev.createemc.crate.CrateScreen;
 import dev.createemc.tech.Prices;
 import dev.createemc.tech.Tech;
 import java.io.IOException;
@@ -43,6 +45,8 @@ import net.neoforged.neoforge.client.gui.LoadingErrorScreen;
 public final class BackpackClientTest {
     private static int stage;
     private static int exchange;
+    private static int crateStep;
+    private static volatile net.minecraft.core.BlockPos cratePos;
     private static int lastExchange = -1;
     private static final AtomicInteger captures = new AtomicInteger();
     private static volatile Throwable captureFailure;
@@ -58,7 +62,7 @@ public final class BackpackClientTest {
         captures.incrementAndGet();
         Screenshot.takeScreenshot(game.gameRenderer.mainRenderTarget(), image -> {
             try (image) {
-                image.writeToFile(Path.of(name + ".png"));
+                image.writeToFile(Path.of(name + (game.getLanguageManager().getSelected().equals("en_us") ? "-en" : "") + ".png"));
             } catch (IOException error) {
                 captureFailure = error;
             } finally {
@@ -67,10 +71,14 @@ public final class BackpackClientTest {
         });
     }
 
-    private static void click(BackpackScreen screen, int x, int y, int button) {
+    private static void click(net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> screen, int x, int y, int button) {
+        click(screen, x, y, button, 0);
+    }
+
+    private static void click(net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> screen, int x, int y, int button, int modifiers) {
         x += screen.getLeftPos();
         y += screen.getTopPos();
-        var event = new MouseButtonEvent(x, y, new MouseButtonInfo(button, 0));
+        var event = new MouseButtonEvent(x, y, new MouseButtonInfo(button, modifiers));
         screen.mouseClicked(event, false);
         screen.mouseReleased(event);
     }
@@ -86,7 +94,7 @@ public final class BackpackClientTest {
                     menu.cargo.getItem(0), menu.getCarried(), menu.sequence);
         }
         if (stage >= 2 && System.currentTimeMillis() > next + 30000)
-            throw new AssertionError("Stalled at stage " + stage + " exchange step " + exchange);
+            throw new AssertionError("Stalled at stage " + stage + " exchange step " + exchange + " crate step " + crateStep);
         if (stage == 0 && game.gui.screen() instanceof LoadingErrorScreen warnings) {
             // Only the warnings-only screen offers this button. Never dismiss a loading failure.
             String proceed = FMLTranslations.parseMessage("fml.button.continue.launch");
@@ -99,8 +107,9 @@ public final class BackpackClientTest {
             throw new AssertionError("Mod loading failed before the title screen");
         }
         if (stage == 0 && game.gui.screen() instanceof TitleScreen title) {
-            if (!game.getLanguageManager().getSelected().equals("zh_cn")) {
-                game.getLanguageManager().setSelected("zh_cn");
+            String language = System.getProperty("create_emc.testLanguage", "zh_cn");
+            if (!game.getLanguageManager().getSelected().equals(language)) {
+                game.getLanguageManager().setSelected(language);
                 game.reloadResourcePacks();
                 return;
             }
@@ -146,6 +155,7 @@ public final class BackpackClientTest {
             KeyMapping.click(game.options.keyInventory.getKey());
         } else if (stage == 3 && game.gui.screen() instanceof BackpackScreen screen && screen.getMenu().offers.size() >= 3) {
             var menu = screen.getMenu();
+            var recycle = menu.getSlot(BackpackMenu.RECYCLE);
             var dirt = ItemInfo.fromItem(Items.DIRT);
             if (exchange == 0 && (!menu.offers.values().stream().anyMatch(o -> o.item().equals(dirt) && o.count().intValueExact() == 64)
                     || !menu.offers.values().stream().anyMatch(o -> o.item().equals(two) && o.count().intValueExact() == 32)))
@@ -165,12 +175,13 @@ public final class BackpackClientTest {
             if (exchange == 1) {
                 if (menu.getCarried().getCount() != 64 || menu.balance.signum() != 0) return;
                 click(screen, 80, 80, MOUSE_BUTTON_RIGHT);
+                click(screen, recycle.x + 4, recycle.y + 4, MOUSE_BUTTON_RIGHT);
                 exchange++;
                 return;
             }
             if (exchange == 2) {
                 if (menu.getCarried().getCount() != 63 || menu.balance.intValueExact() != 1) return;
-                click(screen, 80, 80, MOUSE_BUTTON_LEFT);
+                click(screen, recycle.x + 4, recycle.y + 4, MOUSE_BUTTON_LEFT);
                 exchange++;
                 return;
             }
@@ -194,12 +205,15 @@ public final class BackpackClientTest {
                 return;
             }
             if (exchange == 5) {
-                if (menu.notice == null) return;
-                if (!menu.notice.equals(EnergyBackpack.label("no_value")) || !book.getItem().is(Tech.PRESS.book.get())
-                        || !menu.cargo.isEmpty() || menu.balance.intValueExact() != 64)
-                    throw new AssertionError("Invalid sale must show a notice and keep the item");
-                capture(game, "backpack-no-value");
+                if (!menu.getCarried().is(Tech.PRESS.book.get()) || book.hasItem() || menu.balance.intValueExact() != 64)
+                    throw new AssertionError("Ordinary click must pick up the book");
+                capture(game, "backpack-pickup");
+                click(screen, book.x + 4, book.y + 4, MOUSE_BUTTON_LEFT);
                 click(screen, first.x + 4, first.y + 4, MOUSE_BUTTON_RIGHT);
+                if (menu.getCarried().getCount() != 3 || first.getItem().getCount() != 2)
+                    throw new AssertionError("Ordinary right click must split the stack");
+                click(screen, first.x + 4, first.y + 4, MOUSE_BUTTON_LEFT);
+                click(screen, first.x + 4, first.y + 4, MOUSE_BUTTON_RIGHT, MOD_SHIFT);
                 exchange++;
                 return;
             }
@@ -224,7 +238,7 @@ public final class BackpackClientTest {
                 if (first.getItem().getCount() != 4 || !menu.cargo.isEmpty()) return;
                 if (menu.balance.intValueExact() != 65) throw new AssertionError("Storage withdrawal changed EMC");
                 click(screen, 50, 12, MOUSE_BUTTON_LEFT);
-                click(screen, first.x + 4, first.y + 4, MOUSE_BUTTON_LEFT);
+                click(screen, first.x + 4, first.y + 4, MOUSE_BUTTON_LEFT, MOD_SHIFT);
                 exchange++;
                 return;
             }
@@ -232,7 +246,7 @@ public final class BackpackClientTest {
                 if (first.hasItem() || menu.balance.intValueExact() != 69) return;
                 if (!menu.cargo.isEmpty() || !menu.getCarried().isEmpty() || !book.hasItem())
                     throw new AssertionError("Exchange click crossed into another slot");
-                LogUtils.getLogger().info("Verified rejected sale, single sale, immediate tab switching, storage in/out and stack sale (64 -> 65 -> 65 -> 69)");
+                LogUtils.getLogger().info("Verified normal pickup, single sale, immediate tab switching, storage in/out and stack sale (64 -> 65 -> 65 -> 69)");
                 server.execute(() -> {
                     var m = (BackpackMenu)server.getPlayerList().getPlayer(id).containerMenu;
                     var star = PEItems.KLEIN_STAR_EIN.asStack();
@@ -267,7 +281,7 @@ public final class BackpackClientTest {
                 if (star.getStoredEmc(menu.getCarried()) != capacity || menu.balance.intValueExact() != 52)
                     throw new AssertionError("Storage tab must return the charged star intact");
                 click(screen, 50, 12, MOUSE_BUTTON_LEFT);
-                click(screen, 80, 80, MOUSE_BUTTON_LEFT);
+                click(screen, recycle.x + 4, recycle.y + 4, MOUSE_BUTTON_LEFT);
                 exchange++;
                 return;
             }
@@ -335,7 +349,60 @@ public final class BackpackClientTest {
         } else if (stage == 8 && game.gui.screen() instanceof InventoryScreen) {
             advance();
             game.gui.screen().onClose();
-        } else if (stage == 9 && game.gui.screen() == null && p.getMainHandItem().is(CreateEmc.BACKPACK.get())) {
+        } else if (stage == 9 && crateStep == 0 && game.gui.screen() == null) {
+            crateStep++;
+            var server = game.getSingleplayerServer();
+            var id = p.getUUID();
+            server.execute(() -> {
+                var sp = server.getPlayerList().getPlayer(id);
+                cratePos = sp.blockPosition().east(2);
+                sp.level().setBlockAndUpdate(cratePos, CreateEmc.CRATE.get().defaultBlockState());
+                var box = (CrateEntity)sp.level().getBlockEntity(cratePos);
+                box.claim(sp);
+                box.setSupplyTarget(new ItemStack(Items.DIAMOND));
+                box.setStockTarget(new ItemStack(Items.DIRT));
+                sp.openMenu(box);
+            });
+        } else if (stage == 9 && game.gui.screen() instanceof CrateScreen screen) {
+            var menu = screen.getMenu();
+            var supply = menu.getSlot(CrateEntity.SUPPLY);
+            if (!(game.level.getBlockEntity(cratePos) instanceof CrateEntity box)) return;
+            var stock = menu.getSlot(CrateEntity.STOCK).getItem();
+            if (crateStep <= 5 && !stock.is(Items.DIRT)) return;
+            if (crateStep == 1 && supply.getItem().is(Items.DIAMOND) && box.supplyTarget().is(Items.DIAMOND)) {
+                capture(game, "crate-targets");
+                click(screen, supply.x + 4, supply.y + 4, MOUSE_BUTTON_RIGHT);
+                crateStep++;
+            } else if (crateStep == 2 && !supply.hasItem() && box.supplyTarget().isEmpty()) {
+                capture(game, "crate-cleared");
+                click(screen, 32, 19, MOUSE_BUTTON_LEFT);
+                crateStep++;
+            } else if (crateStep == 5 && supply.getItem().is(Items.ENDER_PEARL) && box.supplyTarget().is(Items.ENDER_PEARL)) {
+                click(screen, 32, 45, MOUSE_BUTTON_LEFT);
+                crateStep++;
+            } else if (crateStep == 8 && stock.is(Items.CRAFTING_TABLE) && supply.getItem().is(Items.ENDER_PEARL)
+                    && box.supplyTarget().is(Items.ENDER_PEARL)) {
+                screen.onClose();
+                crateStep++;
+            }
+        } else if (stage == 9 && (crateStep == 3 || crateStep == 6) && game.gui.screen() != null) {
+            var screen = game.gui.screen();
+            for (var child : screen.children()) {
+                if (child instanceof net.minecraft.client.gui.components.EditBox search) {
+                    search.setValue(crateStep == 3 ? "minecraft:ender_pearl" : "minecraft:crafting_table");
+                    var event = new MouseButtonEvent(search.getX() + 24, search.getY() + 32, new MouseButtonInfo(MOUSE_BUTTON_LEFT, 0));
+                    screen.mouseClicked(event, false);
+                    screen.mouseReleased(event);
+                    crateStep++;
+                    next = System.currentTimeMillis() + 600;
+                    break;
+                }
+            }
+        } else if (stage == 9 && (crateStep == 4 || crateStep == 7) && game.gui.screen() != null) {
+            capture(game, crateStep == 4 ? "crate-catalog" : "crate-stock");
+            game.gui.popScreenLayer();
+            crateStep++;
+        } else if (stage == 9 && crateStep == 9 && game.gui.screen() == null && p.getMainHandItem().is(CreateEmc.BACKPACK.get())) {
             advance();
             game.gameMode.useItem(p, net.minecraft.world.InteractionHand.MAIN_HAND);
         } else if (stage == 10 && game.gui.screen() instanceof BackpackScreen screen) {

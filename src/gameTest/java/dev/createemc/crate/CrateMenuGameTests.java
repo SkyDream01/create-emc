@@ -29,17 +29,24 @@ public final class CrateMenuGameTests {
         test.assertTrue(menu.stillValid(owner) && !menu.stillValid(other), "First claim wins");
         var sample = new ItemStack(Items.DIAMOND, 7);
         menu.setCarried(sample);
-        menu.clicked(CrateEntity.TARGET, 0, ContainerInput.PICKUP, other);
-        test.assertTrue(crate.target().isEmpty() && !menu.clickMenuButton(other, CrateMenu.BUY_ONE),
+        menu.clicked(CrateEntity.SUPPLY, 0, ContainerInput.PICKUP, other);
+        test.assertTrue(crate.supplyTarget().isEmpty(), "Only owner can edit supply");
+        menu.clicked(CrateEntity.STOCK, 0, ContainerInput.PICKUP, other);
+        test.assertTrue(crate.stockTarget().isEmpty() && !menu.clickMenuButton(other, CrateMenu.BUY_ONE),
                 "Reject other players' edits and purchases");
-        menu.clicked(CrateEntity.TARGET, 0, ContainerInput.PICKUP, owner);
-        test.assertTrue(crate.target().getCount() == 1 && menu.getCarried().getCount() == 7, "Copy one ghost sample");
-        menu.clicked(CrateEntity.TARGET, 0, ContainerInput.QUICK_MOVE, owner);
-        test.assertTrue(menu.quickMoveStack(owner, CrateEntity.TARGET).isEmpty()
+        menu.clicked(CrateEntity.STOCK, 0, ContainerInput.PICKUP, owner);
+        test.assertTrue(crate.stockTarget().getCount() == 1 && menu.getCarried().getCount() == 7, "Copy one ghost sample");
+        menu.clicked(CrateEntity.STOCK, 0, ContainerInput.QUICK_MOVE, owner);
+        test.assertTrue(menu.quickMoveStack(owner, CrateEntity.STOCK).isEmpty()
                 && owner.getInventory().countItem(Items.DIAMOND) == 0, "Cannot extract ghost items");
+        menu.clicked(CrateEntity.SUPPLY, 0, ContainerInput.PICKUP, owner);
+        test.assertTrue(menu.quickMoveStack(owner, CrateEntity.SUPPLY).isEmpty()
+                && crate.supplyTarget().getCount() == 1 && menu.getCarried().getCount() == 7, "Supply is a ghost too");
         owner.setPos(owner.position().add(100, 0, 0));
-        menu.clicked(CrateEntity.TARGET, 1, ContainerInput.PICKUP, owner);
-        test.assertTrue(!menu.stillValid(owner) && crate.target().is(Items.DIAMOND), "Out-of-reach edits rejected");
+        menu.clicked(CrateEntity.SUPPLY, 1, ContainerInput.PICKUP, owner);
+        test.assertTrue(crate.supplyTarget().is(Items.DIAMOND), "Reject remote supply edits");
+        menu.clicked(CrateEntity.STOCK, 1, ContainerInput.PICKUP, owner);
+        test.assertTrue(!menu.stillValid(owner) && crate.stockTarget().is(Items.DIAMOND), "Out-of-reach edits rejected");
         test.succeed();
     }
 
@@ -48,7 +55,7 @@ public final class CrateMenuGameTests {
         var menu = new CrateMenu(7, player.getInventory());
         int previous = menu.beginPreview();
         int current = menu.beginPreview();
-        var request = new SetTargetPayload(7, current, Identifier.parse("minecraft:diamond"));
+        var request = new SetTargetPayload(7, current, true, Identifier.parse("minecraft:diamond"));
         var material = new ItemStack(Items.DIAMOND);
         material.set(DataComponents.CUSTOM_NAME, Component.literal("样品"));
         var reply = new CraftingPreviewPayload(7, current, Component.literal("材料"),
