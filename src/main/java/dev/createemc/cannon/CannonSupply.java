@@ -10,6 +10,7 @@ import com.yaskulsky.equivox.api.ItemInfo;
 import dev.createemc.crafting.CraftingPlanner.Request;
 import dev.createemc.crafting.CraftingPlanner.State;
 import dev.createemc.crate.CrateEntity;
+import dev.createemc.tech.Prices;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -46,7 +47,7 @@ public final class CannonSupply {
     public static Shot planShot(SchematicannonBlockEntity cannon, List<CrateEntity> crates, List<StackRequirement> requirements) {
         var demands = requirements.stream().map(requirement -> new Demand(requirement, requirement.usage == ItemUseType.DAMAGE
                 ? 1 : requirement.stack.getCount())).toList();
-        Allocation stock = reserve(cannon, crates, demands);
+        Allocation stock = reserve(cannon, crates, demands, null);
         if (stock.shortages.isEmpty()) return new Shot(cannon, stock, null, null, null);
 
         var requests = requests(stock.shortages);
@@ -78,12 +79,23 @@ public final class CannonSupply {
         return shortages.stream().map(d -> new Request(ItemInfo.fromStack(d.requirement.stack), d.count, d.damage())).toList();
     }
 
+    public record Physical(Map<ItemInfo, Long> external, Map<ItemInfo, Long> stored, Map<ItemInfo, Long> uses) {
+        Physical() { this(new LinkedHashMap<>(), new LinkedHashMap<>(), new LinkedHashMap<>()); }
+
+        void record(Demand demand, long count, boolean outside) {
+            if (count <= 0) return;
+            var items = demand.damage() ? uses : outside ? external : stored;
+            items.merge(ItemInfo.fromStack(demand.requirement.stack), count, Long::sum);
+        }
+    }
+
     public record Estimate(boolean crafting, BigInteger emc, Map<ItemInfo, Long> missing,
-                           dev.createemc.tech.Prices prices, State plan) {}
+                           Prices prices, State plan, Physical physical, CrateEntity supplier) {}
 
     public static Estimate estimate(SchematicannonBlockEntity cannon, List<CrateEntity> crates, List<Demand> demands) {
-        if (cannon.hasCreativeCrate) return new Estimate(crates.stream().anyMatch(CrateEntity::hasModule), BigInteger.ZERO, Map.of(), null, null);
-        Allocation stock = reserve(cannon, crates, demands);
+        var physical = new Physical();
+        if (cannon.hasCreativeCrate) return new Estimate(crates.stream().anyMatch(CrateEntity::hasModule), BigInteger.ZERO, Map.of(), null, null, physical, null);
+        Allocation stock = reserve(cannon, crates, demands, physical);
         var requests = requests(stock.shortages);
         State best = null;
         CrateEntity selected = null;
@@ -104,12 +116,12 @@ public final class CannonSupply {
             var missing = new LinkedHashMap<ItemInfo, Long>();
             for (var request : requests) missing.merge(request.item(), request.count(),
                     (a, b) -> a > Long.MAX_VALUE - b ? Long.MAX_VALUE : a + b);
-            return new Estimate(false, BigInteger.ZERO, missing, crates.isEmpty() ? null : crates.getFirst().prices(), null);
+            return new Estimate(false, BigInteger.ZERO, missing, crates.isEmpty() ? null : crates.getFirst().prices(), null, physical, null);
         }
-        return new Estimate(selected.hasModule(), best.cost(), best.missing(), selected.prices(), best);
+        return new Estimate(selected.hasModule(), best.cost(), best.missing(), selected.prices(), best, physical, selected);
     }
 
-    private static Allocation reserve(SchematicannonBlockEntity cannon, List<CrateEntity> crates, List<Demand> demands) {
+    private static Allocation reserve(SchematicannonBlockEntity cannon, List<CrateEntity> crates, List<Demand> demands, Physical physical) {
         var external = externalStock(cannon);
         Map<CrateEntity, State> states = new LinkedHashMap<>();
         for (CrateEntity crate : crates) states.put(crate, crate.snapshot());
@@ -121,11 +133,14 @@ public final class CannonSupply {
                 left -= slot.reserve(demand, left);
                 if (left == 0) break;
             }
+            if (physical != null) physical.record(demand, demand.count - left, true);
+            long afterExternal = left;
             for (State state : states.values()) {
                 if (left == 0) break;
                 left -= demand.damage() ? state.useDurability(demand.requirement::matches, left)
                         : state.takeMatching(demand.requirement::matches, left);
             }
+            if (physical != null) physical.record(demand, afterExternal - left, false);
             if (left > 0) shortages.add(new Demand(demand.requirement, left));
         }
         return new Allocation(external, states, shortages);

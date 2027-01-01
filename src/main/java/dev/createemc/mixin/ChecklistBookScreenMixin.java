@@ -80,7 +80,10 @@ public abstract class ChecklistBookScreenMixin {
         return switch (label.getKey()) {
             case "create_emc.checklist.base_materials", "create_emc.checklist.no_emc",
                     "create_emc.checklist.unlearned", "create_emc.checklist.uncraftable",
-                    "create_emc.checklist.exact_variant" -> true;
+                    "create_emc.checklist.exact_variant", "create_emc.checklist.external", "create_emc.checklist.uses",
+                    "create_emc.checklist.crate_stock", "create_emc.tech.direct", "create_emc.tech.made",
+                    "create_emc.tech.missing", "create_emc.crate.module_missing", "create_emc.planner.external",
+                    "create_emc.planner.cycle", "create_emc.planner.limit" -> true;
             default -> false;
         };
     }

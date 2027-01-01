@@ -48,6 +48,7 @@ public final class BackpackClientTest {
     private static int crateStep, buildStep;
     private static volatile net.minecraft.core.BlockPos pickPos;
     private static volatile net.minecraft.core.BlockPos cratePos;
+    private static int presetStep;
     private static int lastExchange = -1;
     private static final AtomicInteger captures = new AtomicInteger();
     private static volatile Throwable captureFailure;
@@ -95,7 +96,7 @@ public final class BackpackClientTest {
                     menu.cargo.getItem(0), menu.getCarried(), menu.sequence);
         }
         if (stage >= 2 && System.currentTimeMillis() > next + 30000)
-            throw new AssertionError("Stalled at stage " + stage + " exchange step " + exchange + " crate step " + crateStep + " build step " + buildStep);
+            throw new AssertionError("Stalled at stage " + stage + " exchange step " + exchange + " crate step " + crateStep + " build step " + buildStep + " preset step " + presetStep);
         if (stage == 0 && game.gui.screen() instanceof LoadingErrorScreen warnings) {
             // Only the warnings-only screen offers this button. Never dismiss a loading failure.
             String proceed = FMLTranslations.parseMessage("fml.button.continue.launch");
@@ -355,8 +356,45 @@ public final class BackpackClientTest {
             }
             if (buildStep == 2) {
                 if (!p.getData(EnergyBackpack.BUILD).equals(new Building.Settings(5, 1, Building.EXCHANGE, 32))) return;
-                capture(game, "backpack-build");
-                click(screen, 50, 12, MOUSE_BUTTON_LEFT);
+                var menu = screen.getMenu();
+                var server = game.getSingleplayerServer();
+                var id = p.getUUID();
+                if (presetStep == 0) {
+                    capture(game, "backpack-build");
+                    server.execute(() -> {
+                        var m = (BackpackMenu)server.getPlayerList().getPlayer(id).containerMenu;
+                        m.getSlot(BackpackMenu.PLAYER).set(m.cargo.removeItem(12, 1));
+                    });
+                    click(screen, 245, 177, MOUSE_BUTTON_LEFT);
+                } else {
+                    var q = menu.quote;
+                    if (q == null || q.sequence() != menu.sequence) return;
+                    if (presetStep == 1) {
+                        if (!menu.getSlot(BackpackMenu.PLAYER).getItem().is(Items.DIRT)) return;
+                        click(screen, 15, 162, MOUSE_BUTTON_LEFT);
+                    } else if (presetStep == 2) {
+                        if (q.rows().size() != 1 || q.rows().getFirst().have() != 64)
+                            throw new AssertionError("Sample must include both inventory and pack");
+                        for (var child : screen.children())
+                            if (child instanceof net.minecraft.client.gui.components.EditBox box && box.visible) box.setValue("65");
+                    } else if (presetStep == 3) {
+                        click(screen, 80, 114, MOUSE_BUTTON_LEFT);
+                    } else if (presetStep == 4) {
+                        if (q.rows().getFirst().external() != 1) throw new AssertionError("Missing stock-only gap");
+                        click(screen, 70, 136, MOUSE_BUTTON_LEFT);
+                    } else if (presetStep == 5) {
+                        if (q.rows().getFirst().available() != 1 || !q.cost().equals(BigInteger.ONE))
+                            throw new AssertionError("Expected one dirt for one EMC");
+                        capture(game, "backpack-presets");
+                        click(screen, 240, 169, MOUSE_BUTTON_LEFT);
+                    } else {
+                        if (q.rows().getFirst().have() != 65 || q.cost().signum() != 0 || menu.balance.intValueExact() != 47) return;
+                        LogUtils.getLogger().info("Verified preset 64 -> 65 with one personal EMC and unchanged refill budget");
+                        click(screen, 50, 12, MOUSE_BUTTON_LEFT);
+                    }
+                }
+                next = System.currentTimeMillis() + 450;
+                if (presetStep++ < 6) return;
                 buildStep++;
                 next = System.currentTimeMillis() + 400;
                 return;
@@ -492,7 +530,7 @@ public final class BackpackClientTest {
             advance();
             game.gameMode.useItem(p, net.minecraft.world.InteractionHand.MAIN_HAND);
         } else if (stage == 10 && game.gui.screen() instanceof BackpackScreen screen) {
-            if (!screen.getMenu().module() || screen.getMenu().cargo.countItem(Items.DIRT) != 62 || !p.getInventory().getItem(9).is(Items.DIRT))
+            if (!screen.getMenu().module() || screen.getMenu().cargo.countItem(Items.DIRT) != 63 || !p.getInventory().getItem(9).is(Items.DIRT))
                 throw new AssertionError("Lost items when opening handheld bag");
             advance();
             screen.keyPressed(new KeyEvent(KEY_ESCAPE, 0, 0));

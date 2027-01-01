@@ -2,6 +2,7 @@ package dev.createemc.crate;
 
 import com.yaskulsky.equivox.api.ItemInfo;
 import dev.createemc.crafting.CraftingPlanner;
+import dev.createemc.crafting.Shortage;
 import dev.createemc.crafting.CraftingPlanner.State;
 import java.util.Locale;
 import net.minecraft.world.item.ItemStack;
@@ -170,18 +171,19 @@ public final class StockOrder {
     }
 
     static Status diagnose(CrateEntity crate, State plan) {
-        if (plan == null) return Status.NO_RECIPE;
+        if (plan == null) return Status.LIMIT;
         if (plan.blocked().containsValue(CraftingPlanner.Problem.LIMIT)) return Status.LIMIT;
         if (plan.blocked().containsValue(CraftingPlanner.Problem.SPACE)) return Status.FULL;
         if (plan.blocked().containsValue(CraftingPlanner.Problem.CYCLE)) return Status.CYCLE;
         if (!plan.missing().isEmpty()) {
             var item = plan.missing().keySet().iterator().next();
-            var prices = crate.prices();
-            if (prices.missing(item) != null && prices.routes(item).isEmpty()) return Status.TECH_MISSING;
-            if (!crate.hasModule() && !prices.routes(item).isEmpty()) return Status.MODULE_MISSING;
-            if (prices.exchange(item) > 0 && !crate.learning().test(item)) return Status.UNLEARNED;
-            if (item.hasModifiedComponents()) return Status.EXACT_VARIANT;
-            return item.equals(ItemInfo.fromStack(crate.stockTarget())) ? Status.NO_RECIPE : Status.WAITING;
+            return switch (Shortage.of(item, null, crate.prices(), crate.hasModule(), crate.learning())) {
+                case TECH -> Status.TECH_MISSING;
+                case MODULE, MODULE_OR_LEARN -> Status.MODULE_MISSING;
+                case UNLEARNED -> Status.UNLEARNED;
+                case VARIANT -> Status.EXACT_VARIANT;
+                default -> item.equals(ItemInfo.fromStack(crate.stockTarget())) ? Status.NO_RECIPE : Status.WAITING;
+            };
         }
         return plan.cost().compareTo(java.math.BigInteger.valueOf(crate.availableEmc())) > 0
                 ? Status.LOW_EMC : Status.ACTIVE;

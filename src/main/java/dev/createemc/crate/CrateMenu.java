@@ -1,6 +1,7 @@
 package dev.createemc.crate;
 
 import com.yaskulsky.equivox.api.ItemInfo;
+import dev.createemc.crafting.Shortage;
 import dev.createemc.CreateEmc;
 import java.util.List;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -217,22 +218,14 @@ public final class CrateMenu extends AbstractContainerMenu {
         if (count == 0) summary = previewText("sleeping", request.minimum());
         else {
             var plan = crate.previewStock(count);
-            if (plan == null) summary = previewText("no_recipe");
+            if (plan == null) summary = Component.translatable("create_emc.planner.limit");
             else {
                 var details = new java.util.ArrayList<CraftingPreviewPayload.Material>();
                 plan.missing().forEach((ingredient, amount) -> {
-                    var blocked = plan.blocked().get(ingredient);
-                    if (blocked != null) {
-                        details.add(new CraftingPreviewPayload.Material(ingredient.createStack(), amount,
-                                Component.translatable(blocked.translation())));
-                        return;
-                    }
-                    String status = crate.prices().value(ingredient) == 0 ? "no_emc"
-                            : crate.prices().exchange(ingredient) == 0 ? "exact_variant" : "unlearned";
-                    var locked = crate.prices().missing(ingredient);
+                    var reason = Shortage.of(ingredient, plan.blocked().get(ingredient), crate.prices(),
+                            crate.hasModule(), crate.learning());
                     details.add(new CraftingPreviewPayload.Material(ingredient.createStack(), amount,
-                            locked == null
-                            ? previewText(status) : Component.translatable("create_emc.tech.missing", locked.title())));
+                            reason.text(crate.prices(), ingredient)));
                 });
                 plan.materials().forEach((itemInfo, amount) -> {
                     if (plan.missing().containsKey(itemInfo)) return;

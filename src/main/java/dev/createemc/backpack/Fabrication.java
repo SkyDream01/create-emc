@@ -8,6 +8,7 @@ import com.yaskulsky.equivox.gameObjs.container.inventory.TransmutationInventory
 import dev.createemc.CreateEmc;
 import dev.createemc.crafting.CraftingPlanner.State;
 import dev.createemc.crafting.CraftingPlanner;
+import dev.createemc.crafting.Shortage;
 import dev.createemc.tech.Prices;
 import java.math.BigInteger;
 import java.util.*;
@@ -32,21 +33,27 @@ final class Fabrication {
     private final ItemStack bag, original;
     private final NonNullList<ItemStack> cargo;
     private final Building.Settings building;
+    private final boolean preset;
     private final int locked;
     private final BigInteger budget;
     private static final int SIZE = UPGRADE - PLAYER;
 
     Fabrication(BackpackMenu menu, ServerPlayer player, IKnowledgeProvider provider, Prices prices) {
-        this(menu, player, provider, prices, menu.bag, menu.cargo.getItems(), null);
+        this(menu, player, provider, prices, false);
+    }
+
+    Fabrication(BackpackMenu menu, ServerPlayer player, IKnowledgeProvider provider, Prices prices, boolean preset) {
+        this(menu, player, provider, prices, menu.bag, menu.cargo.getItems(), null, preset);
     }
 
     Fabrication(ServerPlayer player, IKnowledgeProvider provider, Prices prices, ItemStack bag,
                 NonNullList<ItemStack> cargo, Building.Settings building) {
-        this(null, player, provider, prices, bag, cargo, building);
+        this(null, player, provider, prices, bag, cargo, building, false);
     }
 
     private Fabrication(BackpackMenu menu, ServerPlayer player, IKnowledgeProvider provider, Prices prices,
-                        ItemStack bag, NonNullList<ItemStack> cargo, Building.Settings building) {
+                        ItemStack bag, NonNullList<ItemStack> cargo, Building.Settings building, boolean preset) {
+        this.preset = preset;
         this.menu = menu;
         this.bag = bag;
         this.cargo = cargo;
@@ -79,15 +86,15 @@ final class Fabrication {
 
     private boolean usable(int slot, ItemStack stack) {
         // Never feed equipped, named, enchanted or data-bearing equipment to a generic ingredient.
-        if (building != null && (stack.isDamageableItem() || stack.isEnchanted() || stack.has(DataComponents.CONTAINER))) return false;
-        return (slot < (building == null ? ARMOR : HOTBAR) || slot >= STORAGE) && slot != locked && !stack.isEmpty()
+        if ((building != null || preset) && (stack.isDamageableItem() || stack.isEnchanted() || stack.has(DataComponents.CONTAINER))) return false;
+        return (slot < (building == null && !preset ? ARMOR : HOTBAR) || slot >= STORAGE) && slot != locked && !stack.isEmpty()
                 && stack.getComponentsPatch().isEmpty() && EnergyBackpack.fits(stack);
     }
 
     boolean unchanged() {
         if (menu != null && menu.module() != module || !balance.equals(provider.getEmc()) || Prices.of(player) != prices
                 || !ItemStack.matches(original, bag)) return false;
-        if (module || building != null) for (int i = 0; i < SIZE; i++)
+        if (preset || module || building != null) for (int i = 0; i < SIZE; i++)
             if (!ItemStack.matches(before.get(i), stackAt(PLAYER + i))) return false;
         return true;
     }
@@ -137,9 +144,34 @@ final class Fabrication {
             var remainder = entry.getKey().createStack();
             long n = entry.getValue();
             if (EnergyBackpack.fits(remainder)) n = insert(slots, remainder, n, STORAGE, UPGRADE);
-            if (insert(slots, remainder, n, PLAYER, building == null ? ARMOR : HOTBAR) != 0) return false;
+            if (insert(slots, remainder, n, PLAYER, building == null && !preset ? ARMOR : HOTBAR) != 0) return false;
         }
         return true;
+    }
+
+    int carried(ItemInfo item) {
+        int count = 0;
+        for (int i = PLAYER; i < UPGRADE; i++) {
+            if (!playerSlot(i) && !cargoSlot(i)) continue;
+            var stack = before.get(i - PLAYER);
+            if (!stack.isEmpty() && ItemInfo.fromStack(stack).equals(item)) count += stack.getCount();
+        }
+        return count;
+    }
+
+    List<ItemStack> packPreset(State plan, Map<ItemInfo, Long> reserved) {
+        var left = new LinkedHashMap<>(plan.stock());
+        reserved.forEach((item, count) -> left.merge(item, count, Math::addExact));
+        var slots = remaining(left);
+        return packReturns(slots, left) ? slots : null;
+    }
+
+    boolean deliverPreset(State plan, List<ItemStack> slots, int count) {
+        if (!preset || count <= 0 || slots == null || !plan.missing().isEmpty() || !plan.blocked().isEmpty()
+                || !menu.stillValid(player) || player.containerMenu != menu || !menu.presetView
+                || !menu.getCarried().isEmpty() || !unchanged() || !plan.authorized(prices, provider::hasKnowledge)) return false;
+        var credits = ProcessCredits.encode(original, player.registryAccess(), plan.balances());
+        return commit(new Delivery(plan, slots, ItemStack.EMPTY, count), SHIFT, credits) == count;
     }
 
     State preview(ItemInfo target, long count) {
@@ -240,15 +272,16 @@ final class Fabrication {
             if (!preview.blocked().isEmpty()) return Component.translatable(preview.blocked().values().iterator().next().translation());
             if (!preview.missing().isEmpty()) {
                 var missing = preview.missing().entrySet().iterator().next();
-                return EnergyBackpack.label("missing", missing.getKey().createStack().getHoverName(), missing.getValue());
+                var key = missing.getKey();
+                var reason = Shortage.of(key, null, prices, true, provider::hasKnowledge);
+                return EnergyBackpack.label("missing", key.createStack().getHoverName(), missing.getValue())
+                        .append(" · ").append(reason.text(prices, key));
             }
             if (preview.cost().compareTo(budget) <= 0) return Component.translatable("create_emc.planner.space");
         } else if (unit(target) <= 0) {
-            if (building.source() == Building.CRAFT && !module) return EnergyBackpack.label("build.module");
-            var tech = prices.missing(target);
-            if (module && tech != null) return EnergyBackpack.label("build.tech", tech.title());
-            return Component.translatable(prices.exchange(target) > 0 ? "create_emc.crate.preview.unlearned"
-                    : module ? "create_emc.crate.preview.no_recipe" : "create_emc.crate.preview.no_emc");
+            if (building.source() == Building.EXCHANGE && !prices.routes(target).isEmpty())
+                return prices.exchange(target) > 0 ? Shortage.UNLEARNED.text(prices, target) : EnergyBackpack.label("preset.disabled");
+            return Shortage.of(target, null, prices, module, provider::hasKnowledge).text(prices, target);
         }
         if (building.remaining() == 0) return EnergyBackpack.label("build.exhausted");
         return EnergyBackpack.label(budget.compareTo(balance) < 0 ? "build.cap" : "build.balance");

@@ -209,7 +209,7 @@ public final class CraftingPlanner {
             return count - remaining;
         }
 
-        private long take(ItemInfo item, long count) {
+        public long take(ItemInfo item, long count) {
             long available = stock.getOrDefault(item, 0L);
             long taken = Math.min(count, available);
             if (taken == 0) return 0;

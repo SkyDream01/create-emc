@@ -43,6 +43,10 @@ public final class EnergyBackpack extends Item {
                     .copyOnDeath().sync((holder, viewer) -> holder == viewer,
                             Identifier.STREAM_CODEC.apply(ByteBufCodecs.list())).build());
 
+    static final Supplier<AttachmentType<List<Presets.Kit>>> PRESETS = ATTACHMENTS.register("presets",
+            () -> AttachmentType.builder(Presets::empty)
+                    .serialize(Presets.CODEC.fieldOf("kits")).copyOnDeath().build());
+
     // Per wear session. Spending authority must never travel with a dropped pack or survive logout.
     static final Supplier<AttachmentType<Building.Settings>> BUILD = ATTACHMENTS.register("building",
             () -> AttachmentType.builder(() -> Building.Settings.OFF)

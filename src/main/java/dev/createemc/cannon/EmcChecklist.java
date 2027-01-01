@@ -8,6 +8,8 @@ import com.simibubi.create.content.schematics.requirement.ItemRequirement.ItemUs
 import com.simibubi.create.content.schematics.requirement.ItemRequirement.StackRequirement;
 import com.simibubi.create.content.schematics.requirement.ItemRequirement;
 import com.yaskulsky.equivox.api.ItemInfo;
+import dev.createemc.crafting.Shortage;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,6 +21,7 @@ import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.network.Filterable;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.ItemStackTemplate;
 import net.minecraft.world.item.component.WrittenBookContent;
 
@@ -91,47 +94,55 @@ public final class EmcChecklist extends MaterialChecklist {
         rows.add(new Row(Component.translatable("create_emc.checklist.title").withStyle(ChatFormatting.DARK_AQUA)));
         rows.add(new Row(Component.translatable("create_emc.checklist.total", estimate.emc().toString())));
         if (blocksNotLoaded) rows.add(new Row(Component.translatable("create_emc.checklist.partial").withStyle(ChatFormatting.RED)));
-        append(rows, estimate, estimate.crafting() ? "base_materials" : "no_emc", 0);
-        append(rows, estimate, estimate.crafting() ? "uncraftable" : "unlearned", 1);
-        append(rows, estimate, "exact_variant", 2);
-        if (estimate.plan() != null) {
-            var plan = estimate.plan();
-            plan.blocked().forEach((item, reason) -> rows.add(new Row(
-                    item.createStack().getHoverName().copy().append(" · ").append(Component.translatable(reason.translation()))
-                            .withStyle(ChatFormatting.DARK_RED))));
+        if (cannon.hasCreativeCrate) return rows;
+        var plan = estimate.plan();
+        var supplier = estimate.supplier();
+        if (plan == null) {
+            sources(rows, estimate.missing(), "planner.limit");
+        } else {
+            var groups = new LinkedHashMap<Component, Map<ItemInfo, Long>>();
+            estimate.missing().forEach((item, count) -> {
+                var reason = Shortage.of(item, plan.blocked().get(item), estimate.prices(), estimate.crafting(), supplier.learning());
+                var heading = reason.text(estimate.prices(), item);
+                groups.computeIfAbsent(heading, ignored -> new LinkedHashMap<>()).put(item, count);
+            });
+            groups.forEach((reason, items) -> sources(rows, items, reason.copy().withStyle(ChatFormatting.DARK_RED)));
+            plan.blocked().forEach((item, problem) -> {
+                if (!estimate.missing().containsKey(item)) rows.add(new Row(item.createStack().getHoverName().copy()
+                        .append(" · ").append(Component.translatable(problem.translation())).withStyle(ChatFormatting.DARK_RED)));
+            });
+            if (estimate.emc().compareTo(BigInteger.valueOf(supplier.availableEmc())) > 0)
+                rows.add(new Row(Component.translatable("create_emc.crate.low_emc").withStyle(ChatFormatting.DARK_RED)));
             if (plan.fuel().signum() > 0) rows.add(new Row(Component.translatable("create_emc.tech.fuel", plan.fuel().toString())));
-            if (estimate.crafting()) for (ItemInfo item : estimate.missing().keySet()) {
-                if (plan.blocked().containsKey(item)) continue;
-                var tech = estimate.prices().missing(item);
-                if (tech != null) rows.add(new Row(item.createStack().getHoverName().copy().append(" · ")
-                        .append(Component.translatable("create_emc.tech.missing", tech.title()))));
+            sources(rows, plan.bought(), "tech.direct");
+            sources(rows, plan.made(), "tech.made");
+        }
+        sources(rows, estimate.physical().external(), "checklist.external");
+        sources(rows, estimate.physical().stored(), "checklist.crate_stock");
+        sources(rows, estimate.physical().uses(), "checklist.uses");
+        rows.add(new Row(Component.translatable("create_emc.checklist.shots")));
+        int shots = cannon.getShotsPerGunpowder();
+        if (shots > 0) {
+            rows.add(new Row(Component.translatable("create_emc.checklist.powder", shots)));
+            var powder = ItemInfo.fromItem(Items.GUNPOWDER);
+            for (var crate : crates) {
+                long price = crate.prices().exchange(powder);
+                if (price <= 0 || !crate.learning().test(powder)) continue;
+                rows.add(new Row(Component.translatable("create_emc.checklist.powder_cost", price)));
+                break;
             }
-            sources(rows, plan.bought(), "direct");
-            sources(rows, plan.made(), "made");
         }
         return rows;
     }
 
     private static void sources(List<Row> rows, Map<ItemInfo, Long> items, String key) {
-        if (items.isEmpty()) return;
-        rows.add(new Row(Component.translatable("create_emc.tech." + key).withStyle(ChatFormatting.DARK_AQUA)));
-        items.forEach((item, count) -> rows.add(new Row(item.createStack().getHoverName(), item.createStack(), count)));
+        sources(rows, items, Component.translatable("create_emc." + key).withStyle(ChatFormatting.DARK_AQUA));
     }
 
-    private static void append(List<Row> rows, CannonSupply.Estimate estimate, String heading, int category) {
-        boolean first = true;
-        for (var entry : estimate.missing().entrySet()) {
-            ItemInfo item = entry.getKey();
-            if (estimate.plan() != null && estimate.plan().blocked().containsKey(item)) continue;
-            int actual = estimate.prices().value(item) == 0 ? 0 : estimate.prices().exchange(item) == 0 ? 2 : 1;
-            if (actual != category) continue;
-            if (first) {
-                rows.add(new Row(Component.translatable("create_emc.checklist." + heading).withStyle(ChatFormatting.DARK_RED)));
-                first = false;
-            }
-            ItemStack stack = item.createStack();
-            rows.add(new Row(stack.getHoverName(), stack, entry.getValue()));
-        }
+    private static void sources(List<Row> rows, Map<ItemInfo, Long> items, Component heading) {
+        if (items.isEmpty()) return;
+        rows.add(new Row(heading));
+        items.forEach((item, count) -> rows.add(new Row(item.createStack().getHoverName(), item.createStack(), count)));
     }
 
     private record Key(ItemInfo item, ItemUseType use, Class<?> matcher) {}

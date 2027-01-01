@@ -124,7 +124,7 @@ public final class CreateEmc {
     }
 
     private void network(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("13");
+        var registrar = event.registrar("14");
         BackpackNetwork.register(registrar);
         registrar
                 .playToClient(Prices.Sync.TYPE, Prices.Sync.CODEC, (payload, context) -> payload.apply(context.player()))

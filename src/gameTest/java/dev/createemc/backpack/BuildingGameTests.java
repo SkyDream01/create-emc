@@ -1,9 +1,17 @@
 package dev.createemc.backpack;
 
 import static dev.createemc.backpack.Building.*;
+import static dev.createemc.backpack.Presets.*;
+import static dev.createemc.backpack.BackpackMenu.*;
 import static dev.createemc.backpack.EnergyBackpack.*;
 
 import com.mojang.authlib.GameProfile;
+import com.simibubi.create.AllBlocks;
+import com.simibubi.create.AllItems;
+import com.simibubi.create.content.processing.basin.BasinBlockEntity;
+import com.simibubi.create.content.processing.basin.BasinRecipe;
+import com.yaskulsky.equivox.api.ItemInfo;
+import dev.createemc.tech.Prices;
 import com.yaskulsky.equivox.api.capabilities.PECapabilities;
 import dev.createemc.CreateEmc;
 import java.math.BigInteger;
@@ -205,6 +213,185 @@ public final class BuildingGameTests {
         inv.setItem(11, ItemStack.EMPTY);
         pickBlock(t, p);
         t.assertTrue(inv.getItem(11).getCount() == 3 && inv.countItem(Items.OAK_PLANKS) == 4, "Pack surplus into free slot");
+        t.succeed();
+    }
+
+    private static BackpackMenu openKits(ServerPlayer player) {
+        var menu = new BackpackMenu(4, player.getInventory(), WORN, 123);
+        player.containerMenu = menu;
+        request(menu, BackpackNetwork.VIEW, 3, 0);
+        request(menu, SELECT, 0, 0);
+        return menu;
+    }
+
+    private static void request(BackpackMenu menu, int action, int index, int value) {
+        menu.action((ServerPlayer)menu.owner, new BackpackNetwork.Action(menu.session, menu.sequence + 1, action, index, value));
+    }
+
+    public static void presetRepeat(GameTestHelper t) {
+        var p = wearer(t);
+        var wallet = p.getCapability(PECapabilities.KNOWLEDGE_CAPABILITY);
+        var menu = openKits(p);
+        p.getInventory().setItem(0, new ItemStack(Items.DIRT, 2));
+        menu.cargo.setItem(0, new ItemStack(Items.DIRT, 3));
+        request(menu, ADD, HOTBAR, 0);
+        request(menu, SET, 0, 9);
+        t.assertTrue(menu.quote.rows().getFirst().external() == 4, "Default is stock only");
+        request(menu, SOURCE, 0, EXCHANGE);
+        var row = menu.quote.rows().getFirst();
+        t.assertTrue(row.have() == 5 && row.available() == 4 && row.external() == 0
+                && menu.quote.cost().intValueExact() == 4 && wallet.getEmc().equals(BALANCE), "Only quote the difference");
+        var saved = p.getData(PRESETS);
+        var ops = p.registryAccess().createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE);
+        var encoded = Presets.CODEC.encodeStart(ops, saved).getOrThrow();
+        p.setData(PRESETS, Presets.CODEC.parse(ops, encoded).getOrThrow());
+        t.assertValueEqual(p.getData(PRESETS), saved, "Round trip preserves goals and sources");
+        menu = openKits(p);
+        int quote = menu.quote.sequence();
+        request(menu, PREPARE, 0, quote);
+        request(menu, PREPARE, 0, quote);
+        request(menu, PREPARE, 0, menu.quote.sequence());
+        t.assertTrue(menu.cargo.countItem(Items.DIRT) == 7 && wallet.getEmc().intValueExact() == 96, "No duplicate spending");
+        menu.cargo.removeItem(0, 3);
+        request(menu, SELECT, 0, 0);
+        request(menu, PREPARE, 0, menu.quote.sequence());
+        t.assertTrue(menu.cargo.countItem(Items.DIRT) == 7 && wallet.getEmc().intValueExact() == 93,
+                "Reuse after consumption");
+        t.succeed();
+    }
+
+    public static void presetGuards(GameTestHelper t) {
+        var p = wearer(t);
+        var menu = openKits(p);
+        var inv = p.getInventory();
+        var box = new ItemStack(Items.IRON_BLOCK);
+        box.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(List.of(new ItemStack(Items.DIAMOND))));
+        inv.setItem(9, box);
+        request(menu, ADD, PLAYER, 0);
+        t.assertTrue(menu.quote.rows().isEmpty(), "Do not save container data");
+        var named = new ItemStack(Items.DIRT, 2);
+        named.set(DataComponents.CUSTOM_NAME, Component.literal("Variant"));
+        inv.setItem(10, named);
+        inv.setItem(11, new ItemStack(Items.DIRT, 8));
+        request(menu, ADD, PLAYER + 1, 0);
+        request(menu, ADD, PLAYER + 1, 0);
+        request(menu, SET, 0, 3);
+        request(menu, SET, 0, MAX + 1);
+        request(menu, SOURCE, 0, EXCHANGE);
+        t.assertTrue(menu.quote.rows().size() == 1 && menu.quote.rows().getFirst().external() == 1
+                && menu.quote.cost().signum() == 0, "Exact variants are physical only");
+        request(menu, SELECT, 1, 0);
+        request(menu, ADD, PLAYER + 2, 0);
+        request(menu, SET, 0, 16);
+        request(menu, SOURCE, 0, EXCHANGE);
+        inv.setItem(11, new ItemStack(Items.DIRT, 12));
+        request(menu, PREPARE, 1, menu.quote.sequence());
+        t.assertTrue(menu.quote.cost().intValueExact() == 4 && menu.cargo.isEmpty(), "Refresh stale quote without charging");
+        menu.action(p, new BackpackNetwork.Action(124, menu.sequence + 1, PREPARE, 1, menu.quote.sequence()));
+        request(menu, REMOVE, 0, 0);
+        t.assertTrue(menu.quote.rows().isEmpty() && p.getData(PRESETS).getFirst().lines().size() == 1
+                && p.getCapability(PECapabilities.KNOWLEDGE_CAPABILITY).getEmc().equals(BALANCE), "Independent slots, session guard");
+        t.succeed();
+    }
+
+    public static void presetBatch(GameTestHelper t) {
+        var p = wearer(t);
+        var menu = openKits(p);
+        menu.cargo.setItem(27, CreateEmc.MODULE.toStack());
+        p.getInventory().setItem(9, new ItemStack(Items.OAK_PLANKS));
+        p.getInventory().setItem(10, new ItemStack(Items.OAK_LOG));
+        request(menu, ADD, PLAYER, 0);
+        request(menu, SET, 0, 2);
+        request(menu, ADD, PLAYER + 1, 0);
+        request(menu, SOURCE, 0, CRAFT);
+        t.assertTrue(menu.quote.rows().getFirst().available() == 0, "Later target cannot be spent");
+        p.getInventory().setItem(10, new ItemStack(Items.OAK_LOG, 2));
+        request(menu, SELECT, 0, 0);
+        t.assertTrue(menu.quote.rows().getFirst().available() == 1, "Use the spare log");
+        menu.cargo.removeItemNoUpdate(27);
+        request(menu, PREPARE, 0, menu.quote.sequence());
+        t.assertTrue(menu.cargo.isEmpty() && p.getInventory().countItem(Items.OAK_LOG) == 2, "Recheck module");
+        menu.cargo.setItem(27, CreateEmc.MODULE.toStack());
+        request(menu, SELECT, 0, 0);
+        request(menu, PREPARE, 0, menu.quote.sequence());
+        t.assertTrue(p.getInventory().countItem(Items.OAK_LOG) == 1 && menu.cargo.countItem(Items.OAK_PLANKS) == 4
+                && p.getCapability(PECapabilities.KNOWLEDGE_CAPABILITY).getEmc().equals(BALANCE), "Keep all batch surplus");
+        t.succeed();
+    }
+
+    public static void presetIntermediates(GameTestHelper t) {
+        var p = wearer(t);
+        var menu = openKits(p);
+        menu.cargo.setItem(27, CreateEmc.MODULE.toStack());
+        p.getInventory().setItem(9, new ItemStack(Items.STICK));
+        p.getInventory().setItem(10, new ItemStack(Items.OAK_PLANKS));
+        request(menu, ADD, PLAYER, 0);
+        request(menu, ADD, PLAYER + 1, 0);
+        p.getInventory().setItem(9, new ItemStack(Items.OAK_LOG));
+        p.getInventory().setItem(10, ItemStack.EMPTY);
+        request(menu, SET, 1, 2);
+        request(menu, SOURCE, 0, CRAFT);
+        t.assertTrue(menu.quote.cost().signum() == 0 && menu.quote.rows().getLast().available() == 2,
+                "Surplus planks from making sticks cover the second row");
+        request(menu, PREPARE, 0, menu.quote.sequence());
+        t.assertTrue(menu.cargo.countItem(Items.STICK) == 4 && menu.cargo.countItem(Items.OAK_PLANKS) == 2
+                && p.getInventory().countItem(Items.OAK_LOG) == 0, "Only one log required");
+        t.succeed();
+    }
+
+    public static void presetLimits(GameTestHelper t) {
+        var p = wearer(t);
+        var menu = openKits(p);
+        var wallet = p.getCapability(PECapabilities.KNOWLEDGE_CAPABILITY);
+        wallet.setEmc(BigInteger.valueOf(3));
+        p.getInventory().setItem(0, new ItemStack(Items.DIRT));
+        request(menu, ADD, HOTBAR, 0);
+        request(menu, SET, 0, 8);
+        request(menu, SOURCE, 0, EXCHANGE);
+        var row = menu.quote.rows().getFirst();
+        t.assertTrue(row.available() == 3 && row.external() == 4, "Show only affordable amount");
+        for (int i = 0; i < 27; i++) {
+            menu.cargo.setItem(i, new ItemStack(Items.STONE, 64));
+            p.getInventory().setItem(i + 9, new ItemStack(Items.STONE, 64));
+        }
+        request(menu, SELECT, 0, 0);
+        t.assertTrue(menu.quote.rows().getFirst().available() == 0, "No space");
+        menu.cargo.removeItem(0, 64);
+        request(menu, SELECT, 0, 0);
+        request(menu, PREPARE, 0, menu.quote.sequence());
+        t.assertTrue(menu.cargo.countItem(Items.DIRT) == 3 && wallet.getEmc().signum() == 0, "Partial delivery");
+        t.succeed();
+    }
+
+    public static void presetController(GameTestHelper t) {
+        var p = wearer(t);
+        var menu = openKits(p);
+        t.assertTrue(Prices.of(p).exchange(ItemInfo.fromItem(Items.BARRIER)) == 0, "Test substrate has no price");
+        p.getInventory().setItem(9, new ItemStack(Items.BARRIER, 3));
+        p.getInventory().setItem(10, new ItemStack(AllItems.COPPER_SHEET.get(), 8));
+        request(menu, ADD, PLAYER, 0);
+        request(menu, ADD, PLAYER + 1, 0);
+        request(menu, SET, 0, 4);
+        request(menu, SOURCE, 0, CRAFT);
+        var row = menu.quote.rows().getFirst();
+        t.assertTrue(row.have() == 3 && row.external() == 1 && row.available() == 0, "T09 missing one substrate");
+        menu.cargo.setItem(0, new ItemStack(Items.BARRIER));
+        request(menu, SELECT, 0, 0);
+        t.assertTrue(menu.quote.rows().stream().allMatch(r -> r.external() == 0 && r.available() == 0), "All stock present");
+        t.setBlock(BASE, AllBlocks.BASIN.get());
+        var basin = t.getBlockEntity(BASE, BasinBlockEntity.class);
+        basin.inputInventory.setStackInSlot(0, p.getInventory().removeItem(9, 3));
+        basin.inputInventory.setStackInSlot(1, menu.cargo.removeItem(0, 1));
+        basin.inputInventory.setStackInSlot(2, p.getInventory().removeItem(10, 8));
+        var recipe = t.getLevel().getServer().getRecipeManager().byKey(net.minecraft.resources.ResourceKey.create(
+                net.minecraft.core.registries.Registries.RECIPE,
+                net.minecraft.resources.Identifier.parse("create_emc:controller_fixture"))).orElseThrow().value();
+        for (int n = 0; n < 4; n++) t.assertTrue(BasinRecipe.apply(basin, recipe), "Process a controller");
+        var output = basin.getOutputInventory().getStackInSlot(0);
+        t.assertTrue(output.is(Items.PAPER) && output.getCount() == 4 && output.has(DataComponents.CUSTOM_DATA)
+                && output.get(DataComponents.CUSTOM_DATA).copyTag().getIntOr("controller", 0) == 122, "Four exact controllers");
+        t.assertTrue(!BasinRecipe.apply(basin, recipe) && p.getCapability(PECapabilities.KNOWLEDGE_CAPABILITY).getEmc().equals(BALANCE),
+                "No fifth controller or personal charge");
         t.succeed();
     }
 

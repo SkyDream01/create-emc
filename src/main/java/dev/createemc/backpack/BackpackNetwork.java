@@ -52,6 +52,24 @@ public final class BackpackNetwork {
         @Override public Type<Configure> type() { return TYPE; }
     }
 
+    record Material(ItemInfo item, int goal, int have, int available, Component reason) {
+        int external() { return Math.max(0, goal - have - available); }
+        static final StreamCodec<RegistryFriendlyByteBuf, Material> CODEC = StreamCodec.composite(
+                ItemInfo.STREAM_CODEC, Material::item, ByteBufCodecs.VAR_INT, Material::goal,
+                ByteBufCodecs.VAR_INT, Material::have, ByteBufCodecs.VAR_INT, Material::available,
+                ComponentSerialization.TRUSTED_STREAM_CODEC, Material::reason, Material::new);
+    }
+
+    record Quote(int session, int sequence, int selected, int source, BigInteger cost, List<Material> rows)
+            implements CustomPacketPayload {
+        static final Type<Quote> TYPE = new Type<>(Identifier.fromNamespaceAndPath(CreateEmc.ID, "pack_preset"));
+        static final StreamCodec<RegistryFriendlyByteBuf, Quote> CODEC = StreamCodec.composite(
+                ByteBufCodecs.INT, Quote::session, ByteBufCodecs.VAR_INT, Quote::sequence,
+                ByteBufCodecs.VAR_INT, Quote::selected, ByteBufCodecs.VAR_INT, Quote::source,
+                NUMBER, Quote::cost, Material.CODEC.apply(ByteBufCodecs.list(Presets.LINES)), Quote::rows, Quote::new);
+        @Override public Type<Quote> type() { return TYPE; }
+    }
+
     record Notice(int session, int sequence, Component message) implements CustomPacketPayload {
         static final Type<Notice> TYPE = new Type<>(Identifier.fromNamespaceAndPath(CreateEmc.ID, "pack_notice"));
         static final StreamCodec<RegistryFriendlyByteBuf, Notice> CODEC = StreamCodec.composite(
@@ -124,6 +142,10 @@ public final class BackpackNetwork {
         registrar.playToServer(Transfer.TYPE, Transfer.CODEC, (msg, context) -> {
             if (context.player() instanceof ServerPlayer sp && sp.containerMenu instanceof BackpackMenu menu)
                 menu.transfer(sp, msg);
+        });
+        registrar.playToClient(Quote.TYPE, Quote.CODEC, (msg, context) -> {
+            if (context.player().containerMenu instanceof BackpackMenu menu && menu.session == msg.session
+                    && menu.presetView && menu.sequence == msg.sequence) menu.quote = msg;
         });
         registrar.playToClient(Notice.TYPE, Notice.CODEC, (msg, context) -> {
             if (context.player().containerMenu instanceof BackpackMenu menu && menu.session == msg.session

@@ -51,7 +51,9 @@ public final class BackpackMenu extends AbstractContainerMenu {
     private final ResultContainer result = new ResultContainer();
     private final Catalog catalog;
     private boolean closed;
-    boolean storageView, buildView;
+    boolean storageView, buildView, presetView;
+    BackpackNetwork.Quote quote;
+    private Presets presets;
     int workingUntil;
     // Client-side view, keyed by a stable server-assigned index.
     final Map<Integer, BackpackNetwork.Offer> offers = new LinkedHashMap<>();
@@ -328,7 +330,7 @@ public final class BackpackMenu extends AbstractContainerMenu {
 
     void configure(ServerPlayer player, BackpackNetwork.Configure msg) {
         if (!accept(player, msg.session(), msg.sequence())) return;
-        if (source != WORN || !buildView || !msg.settings().valid()) {
+        if (source != WORN || !buildView || presetView || !msg.settings().valid()) {
             reject(player, "changed");
             return;
         }
@@ -338,10 +340,13 @@ public final class BackpackMenu extends AbstractContainerMenu {
     void action(ServerPlayer player, BackpackNetwork.Action msg) {
         if (!accept(player, msg.session(), msg.sequence())) return;
         if (msg.action() == BackpackNetwork.VIEW) {
-            if (msg.index() == 0 || msg.index() == 1 || msg.index() == 2 && source == WORN) {
+            if (msg.index() == 0 || msg.index() == 1 || (msg.index() == 2 || msg.index() == 3) && source == WORN) {
                 resetQuickCraft();
                 storageView = msg.index() != 0;
-                buildView = msg.index() == 2;
+                presetView = msg.index() == 3;
+                buildView = msg.index() >= 2;
+                presets = presetView ? new Presets() : null;
+                quote = null;
             }
             return;
         }
@@ -349,6 +354,10 @@ public final class BackpackMenu extends AbstractContainerMenu {
             if (!getCarried().isEmpty()) return;
             if (equip(player, source)) player.closeContainer();
             else player.sendOverlayMessage(label(source == WORN ? "full" : "occupied"));
+            return;
+        }
+        if (presetView) {
+            presets.handle(this, player, msg);
             return;
         }
         if (storageView) return;

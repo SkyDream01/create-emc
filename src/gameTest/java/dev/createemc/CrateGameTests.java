@@ -102,6 +102,13 @@ public final class CrateGameTests {
             Map.entry("stock_order_protocol", CrateMenuGameTests::stockOrderProtocol),
             Map.entry("crate_upgrade_118", CrateGameTests::crateUpgrade118),
             Map.entry("crate_supply_and_stock_are_independent", CrateGameTests::crateSupplyAndStockAreIndependent),
+            Map.entry("preset_repeat", BuildingGameTests::presetRepeat),
+            Map.entry("preset_guards", BuildingGameTests::presetGuards),
+            Map.entry("preset_batch", BuildingGameTests::presetBatch),
+            Map.entry("preset_controller", BuildingGameTests::presetController),
+            Map.entry("preset_intermediates", BuildingGameTests::presetIntermediates),
+            Map.entry("preset_limits", BuildingGameTests::presetLimits),
+            Map.entry("checklist_sources", CrateGameTests::checklistSources),
             Map.entry("continuous_building", BuildingGameTests::continuousBuilding),
             Map.entry("building_budget", BuildingGameTests::buildingBudget),
             Map.entry("building_guards", BuildingGameTests::buildingGuards),
@@ -375,6 +382,34 @@ public final class CrateGameTests {
         var menu = new CrateMenu(1, test.makeMockPlayer(GameType.SURVIVAL).getInventory(), crate);
         menu.broadcastChanges();
         test.assertValueEqual(menu.availableEmc(), crate.availableEmc(), "Expose full 64-bit balance");
+        test.succeed();
+    }
+
+    public static void checklistSources(GameTestHelper test) {
+        var box = crate(test, Items.DIRT).crate;
+        setSlot(box, 0, new ItemStack(Items.STONE, 2));
+        test.setBlock(CRATE.east(), AllBlocks.SCHEMATICANNON.get());
+        test.setBlock(CRATE.east(2), Blocks.BARREL);
+        var barrel = test.getBlockEntity(CRATE.east(2), net.minecraft.world.level.block.entity.BarrelBlockEntity.class);
+        barrel.setItem(0, new ItemStack(Items.STONE, 3));
+        var cannon = test.getBlockEntity(CRATE.east(), SchematicannonBlockEntity.class);
+        var stone = ItemInfo.fromItem(Items.STONE);
+        var estimate = CannonSupply.estimate(cannon, List.of(box), List.of(new CannonSupply.Demand(
+                new StackRequirement(stone.createStack(), ItemUseType.CONSUME), 5)));
+        test.assertValueEqual(estimate.physical().external(), Map.of(stone, 3L), "Three from barrel");
+        test.assertValueEqual(estimate.physical().stored(), Map.of(stone, 2L), "Two from box");
+        var sheet = new EmcChecklist(cannon);
+        sheet.require(new ItemRequirement(ItemUseType.CONSUME, List.of(new ItemStack(Items.STONE, 5), new ItemStack(Items.BARRIER))));
+        var pages = sheet.createWrittenBook().get(DataComponents.WRITTEN_BOOK_CONTENT).pages();
+        var clipboard = sheet.createWrittenClipboard().get(AllDataComponents.CLIPBOARD_CONTENT);
+        for (var key : List.of("checklist.external", "checklist.crate_stock", "planner.external", "checklist.shots", "checklist.powder")) {
+            test.assertTrue(pages.stream().flatMap(page -> page.raw().getSiblings().stream()).anyMatch(line ->
+                    line.getContents() instanceof TranslatableContents tr && tr.getKey().equals("create_emc." + key)), "Book " + key);
+            test.assertTrue(clipboard.pages().stream().flatMap(List::stream).anyMatch(line ->
+                    line.text.getContents() instanceof TranslatableContents tr && tr.getKey().equals("create_emc." + key)), "Clipboard " + key);
+        }
+        test.assertTrue(barrel.getItem(0).getCount() == 3 && total(box, Items.STONE) == 2 && estimate.emc().signum() == 0,
+                "Printing does not extract or reserve stock");
         test.succeed();
     }
 

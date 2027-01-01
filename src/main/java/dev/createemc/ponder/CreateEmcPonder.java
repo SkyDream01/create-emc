@@ -129,6 +129,9 @@ public final class CreateEmcPonder implements PonderPlugin {
         scene.overlay().showControls(top, Pointing.DOWN, 80).withItem(Items.OAK_PLANKS.getDefaultInstance());
         scene.overlay().showText(155).attachKeyFrame().pointAt(top).placeNearTarget().text("Open Build while wearing the pack. Choose hotbar slots and start refills. Placing the last block or picking a missing block uses stock first, then your allowed EMC budget.");
         scene.idle(165);
+        scene.overlay().showControls(top, Pointing.DOWN, 70).leftClick().withItem(Items.IRON_INGOT.getDefaultInstance());
+        scene.overlay().showText(145).attachKeyFrame().pointAt(top).placeNearTarget().text("Open Presets in Build. Click materials in your inventory, set totals and review the cost. Prepare only fills the gaps.");
+        scene.idle(155);
         scene.markAsFinished();
     }
 

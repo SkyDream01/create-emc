@@ -1,0 +1,5 @@
+{
+  "type": "create:mixing",
+  "ingredients": ["minecraft:barrier", "create:copper_sheet", "create:copper_sheet"],
+  "results": [{"id": "minecraft:paper", "components": {"minecraft:custom_data": {"controller": 122}}}]
+}

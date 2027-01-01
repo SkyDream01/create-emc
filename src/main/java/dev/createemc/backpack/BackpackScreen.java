@@ -45,6 +45,11 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
     private final BrassButton[] hotbar = new BrassButton[9];
     private EditBox refillCount, budget;
     private int allowed, source;
+    private BrassButton presetsButton, presetSource, setGoal, removeLine, prepare, refreshQuote;
+    private final BrassButton[] kits = new BrassButton[Presets.SIZE];
+    private EditBox goal;
+    private int line;
+    private Quote displayed;
     private BrassButton categoryButton, sortButton, modeButton, autoButton, favoriteButton, skills;
     private int category, sort, row, revision = -1, toGrid;
     private boolean showAll, draggingScroll, showSkills;
@@ -88,7 +93,7 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
         favoriteButton = button(189, 163, 58, label("favorites"), () -> { category = category == 6 ? 0 : 6; refilter(); });
         autoButton = button(249, 163, 60, label("auto"), () -> { category = category == 5 ? 0 : 5; refilter(); });
         autoButton.setTooltip(Tooltip.create(label("auto_help")));
-        showTab(menu.buildView ? 2 : menu.storageView ? 1 : 0);
+        showTab(menu.presetView ? 3 : menu.buildView ? 2 : menu.storageView ? 1 : 0);
     }
 
     private void initBuilding() {
@@ -96,6 +101,7 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
         allowed = current.slots();
         source = current.source();
         buildTab = button(125, 6, 57, label("build.tab"), () -> showTab(2));
+        initPresets();
         buildTab.setTooltip(Tooltip.create(label("build.help")));
         for (int i = 0; i < hotbar.length; i++) {
             int bit = 1 << i;
@@ -150,19 +156,114 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
                 12, 139, on ? ACCENT : MUTED, false);
         g.text(font, label("build.placement"), 190, 146, INK, false);
         g.text(font, label("build.pick"), 190, 159, INK, false);
-        g.text(font, label("build.first"), 190, 172, INK, false);
+    }
+
+    private void initPresets() {
+        presetsButton = button(189, 171, 120, label("preset.tab"), () -> showTab(3));
+        presetsButton.setTooltip(Tooltip.create(label("preset.help")));
+        for (int i = 0; i < kits.length; i++) {
+            int index = i;
+            kits[i] = button(8 + 31 * i, 25, 29, Component.literal("" + (i + 1)), () -> selectKit(index));
+        }
+        refreshQuote = button(102, 25, 77, label("preset.refresh"), () -> selectKit(menu.quote.selected()));
+        goal = addRenderableWidget(new EditBox(font, leftPos + 9, topPos + 107, 42, 17, label("preset.goal")));
+        goal.setMaxLength(3);
+        goal.setTooltip(Tooltip.create(label("preset.goal")));
+        setGoal = button(54, 107, 65, label("preset.set"), () -> send(Presets.SET, line, goalValue()));
+        removeLine = button(122, 107, 57, label("preset.remove"), () -> {
+            goal.setValue("");
+            send(Presets.REMOVE, line, 0);
+        });
+        presetSource = button(8, 130, 171, Component.empty(),
+                () -> send(Presets.SOURCE, 0, (menu.quote.source() + 1) % 3));
+        presetSource.setTooltip(Tooltip.create(label("preset.sources")));
+        prepare = button(189, 162, 120, label("preset.prepare"),
+                () -> send(Presets.PREPARE, menu.quote.selected(), menu.quote.sequence()));
+        displayed = null;
+    }
+
+    private boolean ready() {
+        return menu.quote != null && menu.quote.sequence() == menu.sequence;
+    }
+
+    private int goalValue() {
+        try { return Integer.parseInt(goal.getValue()); }
+        catch (NumberFormatException invalid) { return 0; }
+    }
+
+    private void selectKit(int index) {
+        goal.setValue("");
+        line = 0;
+        menu.notice = null;
+        send(Presets.SELECT, index, 0);
+    }
+
+    private int presetIndex(int x, int y) {
+        if (menu.quote == null || x < 8 || y < 44 || y >= 63) return -1;
+        int i = (x - 8) / 19;
+        return i < menu.quote.rows().size() ? i : -1;
+    }
+
+    private Component amounts(Material row) {
+        return label("preset.amounts", row.have(), row.available(), row.external());
+    }
+
+    private void drawPresets(GuiGraphicsExtractor g) {
+        var q = menu.quote;
+        boolean ready = ready();
+        boolean filled = q != null && !q.rows().isEmpty();
+        refreshQuote.active = presetSource.active = ready;
+        prepare.active = ready && menu.getCarried().isEmpty() && q.rows().stream().anyMatch(r -> r.available() > 0);
+        for (int i = 0; i < kits.length; i++) kits[i].setSelected(q != null && q.selected() == i);
+        goal.visible = removeLine.visible = setGoal.visible = filled;
+        removeLine.active = ready && filled;
+        setGoal.active = ready && filled && goalValue() > 0 && goalValue() <= Presets.MAX;
+        presetSource.setMessage(label("build.source_" + (q == null ? 0 : q.source())));
+        display(g, 189, 142, 120, 17);
+        g.text(font, fit(font, label("preset.cost", q == null ? "…" : compact(q.cost())), 112), 193, 147, GOLD, false);
+        if (q != displayed) {
+            displayed = q;
+            prepare.setTooltip(q == null ? null : Tooltip.create(label("preset.pay", q.cost().toString())));
+            if (filled) {
+                line = Math.min(line, q.rows().size() - 1);
+                goal.setValue(Integer.toString(q.rows().get(line).goal()));
+            }
+        }
+        for (int i = 0; i < Presets.LINES; i++) {
+            int x = 9 + i * 19;
+            g.fill(x - 1, 44, x + 17, 63, filled && i == line ? GOLD : SHADOW);
+            g.fill(x, 45, x + 16, 61, INK);
+            if (q == null || i >= q.rows().size()) continue;
+            var row = q.rows().get(i);
+            g.item(row.item().createStack(), x, 45);
+            g.fill(x, 61, x + 16, 63, row.external() > 0 ? 0xffb74331 : row.available() > 0 ? GOLD : ACCENT);
+        }
+        if (filled) {
+            var row = q.rows().get(Math.min(line, q.rows().size() - 1));
+            g.text(font, fit(font, row.item().createStack().getHoverName().copy().append(" × " + row.goal()), 170), 9, 68, INK, false);
+            g.text(font, fit(font, amounts(row), 170), 9, 81, INK, false);
+            g.text(font, fit(font, row.external() > 0 ? row.reason() : label("preset.hint"), 170), 9, 94,
+                    row.external() > 0 ? 0xff952027 : SHADOW, false);
+        } else {
+            g.text(font, fit(font, label("preset.hint"), 170), 9, 78, INK, false);
+            g.text(font, fit(font, label("preset.help"), 170), 9, 94, SHADOW, false);
+        }
     }
 
     private void send(int action, int index, int dest) {
+        if (menu.presetView) menu.notice = null;
         ClientPacketDistributor.sendToServer(new Action(menu.session, ++menu.sequence, action, index, dest));
     }
 
     private void showTab(int tab) {
-        boolean storage = tab != 0, build = tab == 2;
-        if (menu.storageView != storage || menu.buildView != build) {
+        boolean storage = tab != 0, build = tab == 2, presets = tab == 3;
+        if (menu.storageView != storage || menu.buildView != (build || presets) || menu.presetView != presets) {
             send(VIEW, tab, 0);
             menu.storageView = storage;
-            menu.buildView = build;
+            menu.buildView = build || presets;
+            menu.presetView = presets;
+            menu.quote = null;
+            if (presets) selectKit(0);
             menu.notice = null;
             draggingScroll = isQuickCrafting = false;
             quickCraftSlots.clear();
@@ -174,7 +275,12 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
         exchangeTab.setSelected(!storage);
         storageTab.setSelected(tab == 1);
         if (buildTab != null) {
-            buildTab.setSelected(build);
+            buildTab.setSelected(build || presets);
+            buildTab.setMessage(label(presets ? "preset.back" : "build.tab"));
+            presetsButton.visible = build;
+            for (var kit : kits) kit.visible = presets;
+            presetSource.visible = refreshQuote.visible = prepare.visible = presets;
+            goal.visible = setGoal.visible = removeLine.visible = presets;
             for (var slot : hotbar) slot.visible = build;
             sourceButton.visible = refillCount.visible = budget.visible = applyButton.visible = stopButton.visible = build;
         }
@@ -289,6 +395,8 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
         if (!menu.storageView) {
             display(g, 7, 24, 107, 16);
             drawOffers(g);
+        } else if (menu.presetView) {
+            drawPresets(g);
         } else if (menu.buildView) {
             drawBuilding(g);
         } else {
@@ -369,6 +477,8 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
 
     @Override protected List<Component> getTooltipFromContainerItem(ItemStack stack) {
         var lines = new ArrayList<>(super.getTooltipFromContainerItem(stack));
+        if (menu.presetView && hoveredSlot != null && playerSlot(hoveredSlot.index))
+            lines.add(label("preset.hint").withStyle(ChatFormatting.AQUA));
         if (hoveredSlot != null && directSlot(hoveredSlot.index)) {
             if (menu.storageView) {
                 lines.add(label("move").withStyle(ChatFormatting.AQUA));
@@ -394,6 +504,17 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
         int x = mx - leftPos, y = my - topPos;
         if (showSkills) {
             TechProgress.details(g, font, topPos + 45);
+        } else if (menu.presetView && menu.quote != null && presetIndex(x, y) >= 0) {
+            var row = menu.quote.rows().get(presetIndex(x, y));
+            var lines = new ArrayList<Component>();
+            lines.add(row.item().createStack().getHoverName().copy().append(" × " + row.goal()));
+            lines.add(amounts(row));
+            if (row.external() > 0) lines.add(row.reason().copy().withStyle(ChatFormatting.RED));
+            g.setTooltipForNextFrame(font, lines, Optional.empty(), mx, my);
+        } else if (menu.presetView && menu.quote != null && x >= 8 && x < 180 && y >= 92 && y < 105
+                && line < menu.quote.rows().size()) {
+            var row = menu.quote.rows().get(line);
+            if (row.external() > 0) g.setTooltipForNextFrame(font, row.reason(), mx, my);
         } else if (hovered != null) {
             var o = hovered;
             var d = o.detail();
@@ -488,7 +609,23 @@ public final class BackpackScreen extends AbstractContainerScreen<BackpackMenu> 
         if (minecraft.options.keyInventory.matchesMouse(event)) { onClose(); return true; }
         if (consumed != -1) return true;
         if (showSkills) { showSkills = false; consumed = button; return true; }
-        if (!search.isMouseOver(x, y) && !(menu.buildView && (budget.isMouseOver(x, y) || refillCount.isMouseOver(x, y)))) setFocused(null);
+        if (menu.presetView && button == MOUSE_BUTTON_LEFT) {
+            int hit = presetIndex((int)x - leftPos, (int)y - topPos);
+            var sample = slotAt(x, y);
+            if (hit >= 0 || sample != null && playerSlot(sample.index) && sample.hasItem() && menu.getCarried().isEmpty()) {
+                setFocused(null);
+                consumed = button;
+                if (hit >= 0) {
+                    line = hit;
+                    goal.setValue(Integer.toString(menu.quote.rows().get(hit).goal()));
+                } else if (ready()) {
+                    line = Math.min(Presets.LINES - 1, menu.quote.rows().size());
+                    send(Presets.ADD, sample.index, 0);
+                }
+                return true;
+            }
+        }
+        if (!(menu.presetView && goal.isMouseOver(x, y)) && !search.isMouseOver(x, y) && !(menu.buildView && (budget.isMouseOver(x, y) || refillCount.isMouseOver(x, y)))) setFocused(null);
         var tab = exchangeTab.isMouseOver(x, y) ? exchangeTab : storageTab.isMouseOver(x, y) ? storageTab : buildTab;
         if (tab != null && tab.isMouseOver(x, y)) {
             consumed = button;
